@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -21,13 +21,28 @@ export default function AnimeDetailScreen() {
   const [sources, setSources] = useState<Source[]>([]);
   const [isFavorite, setIsFavorite] = useState(false);
 
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      loadSources()
+        .then((srcs) => {
+          if (active) setSources(srcs);
+        })
+        .catch(() => {
+          if (active) setSources([]);
+        });
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
+
   useEffect(() => {
     let cancelled = false;
     setLoadFailed(false);
     (async () => {
-      const [srcs, favs] = await Promise.all([loadSources(), loadFavorites()]);
+      const favs = await loadFavorites();
       if (cancelled) return;
-      setSources(srcs);
       setIsFavorite(favs.has(aid));
 
       // Fastest path: the opening screen passed the item along. Fall back to

@@ -178,6 +178,38 @@ describe('getCategory freshness', () => {
   });
 });
 
+describe('adult query flags', () => {
+  it('asks AniList for adult titles on the Hentai category', async () => {
+    fetchMock.mockResolvedValue(pageResponse([9]));
+
+    await settle(getCategory('hentai'));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.variables.isAdult).toBe(true);
+    expect(body.variables.genres).toEqual(['Hentai']);
+    expect(cacheStore.has('anilist-cache-hentai-v3')).toBe(true);
+  });
+
+  it('keeps adult titles out of a safe category', async () => {
+    fetchMock.mockResolvedValue(pageResponse([1]));
+
+    await settle(getCategory('trending'));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.variables.isAdult).toBe(false);
+  });
+
+  it('searches with isAdult false unless adult results are included', async () => {
+    fetchMock.mockResolvedValue(pageResponse([1]));
+    await settle(searchAnime('naruto'));
+    let body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.variables.isAdult).toBe(false);
+
+    fetchMock.mockResolvedValue(pageResponse([2]));
+    await settle(searchAnime('naruto', { includeAdult: true }));
+    body = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+    expect(body.variables.isAdult).toBeNull();
+  });
+});
+
 describe('429 handling', () => {
   it('recovers when Retry-After is an HTTP-date instead of seconds', async () => {
     fetchMock

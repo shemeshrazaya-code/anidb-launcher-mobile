@@ -12,4 +12,12 @@ export interface AnimeDetail {
   isAdult: boolean;
   startDate: string | null;
   altTitles: string[] | null;
+  /** Wide backdrop. Falls back to the poster on the Home hero. */
+  bannerUrl?: string | null;
+  /** Episode length in minutes, when AniList has it. */
+  duration?: number | null;
+  /** Next episode number from AniList, when the show is scheduled. */
+  nextEpisode?: number | null;
+  /** Unix seconds for that episode's broadcast. */
+  nextAiringAt?: number | null;
 }

@@ -1,803 +1,735 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as Linking from 'expo-linking';
-import { router, useFocusEffect } from 'expo-router';
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { router } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Animated,
-  FlatList,
+  Alert,
+  AppState,
   Pressable,
+  RefreshControl,
+  ScrollView,
   StyleSheet,
-  TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandWordmark } from '@/components/brand-wordmark';
-import { CategorySheet } from '@/components/category-sheet';
-import { GenreFilterSheet } from '@/components/genre-filter-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { IconSymbol } from '@/components/ui/icon-symbol';
-import { Brand, Colors } from '@/constants/theme';
-import { useThemeColor } from '@/hooks/use-theme-color';
-import {
-  CategoryId,
-  DEFAULT_CATEGORY,
-  FetchProgress,
-  getCachedCategory,
-  getCachedCategoryMeta,
-  getCategory,
-  getCategoryDef,
-  searchAnime,
-} from '@/src/services/anilist';
+import { UpdateBanner } from '@/components/update-banner';
+import { Brand } from '@/constants/theme';
+import { excludeAdult, onlyAdult } from '@/src/services/adult-filter';
 import { useAppSettings } from '@/src/services/app-settings';
-import { loadFavorites } from '@/src/services/favorites';
+import {
+  ADULT_HOME_ROW_POLICIES,
+  HOME_HERO_COUNT,
+  HOME_ROW_POLICIES,
+  HomeCache,
+  HomeRowPolicy,
+  formatAiringCountdown,
+  formatUpdatedAgo,
+  oldestFetchedAt,
+} from '@/src/services/freshness';
+import { loadHomeFeed, readHomeCache } from '@/src/services/home-feed';
+import { launch } from '@/src/services/launcher';
 import { loadSources } from '@/src/services/sources';
 import { AnimeDetail } from '@/src/types/anime';
 
-const SPONSOR_URL = 'https://github.com/sponsors/shemeshrazaya-code';
-const LIVE_SEARCH_MIN_CHARS = 2;
+type DiscoverMode = 'discover' | 'adult';
 
-export default function BrowseScreen() {
+export default function HomeScreen() {
   const insets = useSafeAreaInsets();
-  const surfaceColor = useThemeColor({}, 'surface');
-  const borderColor = useThemeColor({}, 'border');
-  const textColor = useThemeColor({}, 'text');
-  const mutedColor = useThemeColor({}, 'muted');
-  const { settings: appSettings } = useAppSettings();
-  const [category, setCategory] = useState<CategoryId>(DEFAULT_CATEGORY);
-  const [categorySheetOpen, setCategorySheetOpen] = useState(false);
-  const currentCategoryDef = getCategoryDef(category);
-  const currentCategoryIsAdult = !!currentCategoryDef?.adult;
-
-  // Safety: if the user disables Hentai while it's the active category, reset.
-  useEffect(() => {
-    if (!appSettings.hentaiEnabled && currentCategoryIsAdult) {
-      setCategory(DEFAULT_CATEGORY);
-    }
-  }, [appSettings.hentaiEnabled, currentCategoryIsAdult]);
-  const [items, setItems] = useState<AnimeDetail[] | null>(null);
+  const { width } = useWindowDimensions();
+  const { settings } = useAppSettings();
+  const showAdult = settings.hentaiEnabled;
+  const [mode, setMode] = useState<DiscoverMode>('discover');
+  const [feed, setFeed] = useState<HomeCache<AnimeDetail> | null>(null);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState('');
-  const [activeGenres, setActiveGenres] = useState<Set<string>>(new Set());
-  const [genreSheetOpen, setGenreSheetOpen] = useState(false);
-  const [searchResults, setSearchResults] = useState<AnimeDetail[] | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [hasSources, setHasSources] = useState(true);
-  const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
-  const [starredOnly, setStarredOnly] = useState(false);
-  const searchSeq = useRef(0);
-  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
-  const [progress, setProgress] = useState<FetchProgress | null>(null);
-  const fetchSignal = useRef<{ cancelled: boolean } | null>(null);
-  const deferredFilter = useDeferredValue(filter);
-
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      Promise.all([loadSources(), loadFavorites()])
-        .then(([sources, favorites]) => {
-          if (!active) return;
-          setHasSources(sources.length > 0);
-          setFavoriteIds(favorites);
-        })
-        .catch(() => {
-          if (!active) return;
-          setHasSources(true);
-          setFavoriteIds(new Set());
-        });
-      return () => {
-        active = false;
-      };
-    }, []),
-  );
+  const [heroIndex, setHeroIndex] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const heroRef = useRef<ScrollView>(null);
+  const seq = useRef(0);
+  const signalRef = useRef<{ cancelled: boolean } | null>(null);
+  const busy = useRef(false);
 
   useEffect(() => {
-    setActiveGenres(new Set());
-    setItems(null);
-    setError(null);
-    setProgress(null);
-    setLastUpdated(null);
-    if (fetchSignal.current) fetchSignal.current.cancelled = true;
-    const signal = { cancelled: false };
-    fetchSignal.current = signal;
-
-    (async () => {
-      const [cached, meta] = await Promise.all([
-        getCachedCategory(category),
-        getCachedCategoryMeta(category),
-      ]);
-      if (signal.cancelled) return;
-      if (cached && cached.length > 0) setItems(cached);
-      if (meta) setLastUpdated(meta.fetchedAt);
-
-      try {
-        const fresh = await getCategory(category, {
-          onProgress: (p) => {
-            if (signal.cancelled) return;
-            setProgress(p);
-            setItems(p.items);
-          },
-          signal,
-        });
-        if (signal.cancelled) return;
-        setItems(fresh);
-        setProgress(null);
-        const freshMeta = await getCachedCategoryMeta(category);
-        if (!signal.cancelled && freshMeta) setLastUpdated(freshMeta.fetchedAt);
-      } catch (e: unknown) {
-        if (signal.cancelled) return;
-        const msg = e instanceof Error ? e.message : String(e);
-        setError(msg);
-        setProgress(null);
-      }
-    })();
-
-    return () => {
-      signal.cancelled = true;
-    };
-  }, [category]);
+    if (!showAdult && mode === 'adult') setMode('discover');
+  }, [showAdult, mode]);
 
   useEffect(() => {
-    const q = deferredFilter.trim();
-    if (q.length < LIVE_SEARCH_MIN_CHARS) {
-      searchSeq.current += 1;
-      setSearchResults(null);
-      setSearching(false);
-      return;
-    }
-    const seq = ++searchSeq.current;
-    setSearching(true);
-    const timer = setTimeout(async () => {
-      try {
-        const results = await searchAnime(q, { includeAdult: currentCategoryIsAdult });
-        if (seq === searchSeq.current) {
-          setSearchResults(results);
-          setSearching(false);
-        }
-      } catch {
-        if (seq === searchSeq.current) {
-          setSearchResults([]);
-          setSearching(false);
-        }
-      }
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [deferredFilter, currentCategoryIsAdult]);
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    setError(null);
-    if (fetchSignal.current) fetchSignal.current.cancelled = true;
+  const run = useCallback(async (force: boolean) => {
+    if (busy.current && !force) return;
+    busy.current = true;
+    const token = ++seq.current;
+    if (signalRef.current) signalRef.current.cancelled = true;
     const signal = { cancelled: false };
-    fetchSignal.current = signal;
+    signalRef.current = signal;
+    if (force) setRefreshing(true);
     try {
-      const fresh = await getCategory(category, {
-        forceRefresh: true,
-        onProgress: (p) => {
-          if (signal.cancelled) return;
-          setProgress(p);
-          setItems(p.items);
-        },
+      if (!force) {
+        const cached = await readHomeCache();
+        if (token === seq.current && cached) setFeed(cached);
+      }
+      const result = await loadHomeFeed({
+        showAdult,
+        force,
         signal,
+        onUpdate: (next) => {
+          if (token === seq.current && !signal.cancelled) setFeed(next);
+        },
       });
-      if (!signal.cancelled) {
-        setItems(fresh);
-        setProgress(null);
-        setLastUpdated(Date.now());
-      }
+      if (token !== seq.current || signal.cancelled) return;
+      setFeed(result.feed);
+      setError(result.errors.length > 0 ? 'Some rows could not refresh.' : null);
     } catch (e) {
-      if (!signal.cancelled) {
-        const msg = e instanceof Error ? e.message : String(e);
-        setError(msg);
-        setProgress(null);
-      }
+      if (token !== seq.current) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
     } finally {
-      setRefreshing(false);
+      if (token === seq.current) {
+        busy.current = false;
+        setRefreshing(false);
+        setLoading(false);
+      }
     }
-  }, [category]);
+  }, [showAdult]);
 
-  const inSearchMode = filter.trim().length > 0;
-  const searchQuery = deferredFilter.trim();
+  useEffect(() => {
+    void run(false);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void run(false);
+    });
+    return () => {
+      seq.current += 1;
+      if (signalRef.current) signalRef.current.cancelled = true;
+      busy.current = false;
+      sub.remove();
+    };
+  }, [run]);
 
-  const genres = useMemo(() => {
-    if (!items) return [];
-    const counts = new Map<string, number>();
-    for (const a of items) {
-      for (const g of a.genres ?? []) counts.set(g, (counts.get(g) ?? 0) + 1);
-    }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name);
-  }, [items]);
-
-  const localSearchResults = useMemo(() => {
-    if (!items || !searchQuery) return [];
-    return items.filter((item) => matchesLocalSearch(item, searchQuery));
-  }, [items, searchQuery]);
-
-  const visible = useMemo(() => {
-    let filtered: AnimeDetail[];
-    if (inSearchMode) {
-      filtered = mergeSearchResults(localSearchResults, searchResults ?? []);
-    } else if (!items) {
-      filtered = [];
-    } else if (activeGenres.size === 0) {
-      filtered = items;
-    } else {
-      filtered = items.filter((a) => {
-        const itemGenres = a.genres ?? [];
-        for (const g of itemGenres) {
-          if (activeGenres.has(g)) return true;
-        }
-        return false;
-      });
-    }
-    if (!starredOnly) return filtered;
-    return filtered.filter((a) => favoriteIds.has(a.aid));
-  }, [items, searchResults, inSearchMode, activeGenres, localSearchResults, starredOnly, favoriteIds]);
-
-  const statusFilterText = statusFilterLabel(activeGenres, starredOnly);
-
-  const renderItem = useCallback(
-    ({ item }: { item: AnimeDetail }) => (
-      <AnimeCard item={item} isFavorite={favoriteIds.has(item.aid)} />
-    ),
-    [favoriteIds],
+  const policies = mode === 'adult' ? ADULT_HOME_ROW_POLICIES : HOME_ROW_POLICIES;
+  const heroItems = visibleItems(feed, mode === 'adult' ? 'adult-trending' : 'trending', mode).slice(
+    0,
+    HOME_HERO_COUNT,
+  );
+  const updatedAt = oldestFetchedAt(
+    feed,
+    policies.map((policy) => policy.id),
+  );
+  const visibleCount = policies.reduce(
+    (sum, policy) => sum + visibleItems(feed, policy.id, mode).length,
+    0,
   );
 
-  if (items == null && !error && !inSearchMode) {
-    return <SkeletonBrowse label={currentCategoryDef?.name ?? category} />;
-  }
+  const switchMode = (next: DiscoverMode) => {
+    setMode(next);
+    setHeroIndex(0);
+    heroRef.current?.scrollTo({ x: 0, animated: false });
+  };
 
   return (
     <ThemedView style={[styles.container, { paddingTop: insets.top }]}>
-      <View style={styles.appHeader}>
-        <BrandWordmark style={styles.wordmark} />
-      </View>
-      <View style={styles.categoryButtonRow}>
-        <Pressable
-          onPress={() => setCategorySheetOpen(true)}
-          style={({ pressed }) => [
-            styles.categoryButton,
-            { backgroundColor: surfaceColor, borderColor },
-            pressed && styles.categoryButtonPressed,
-          ]}>
-          <View style={styles.categoryButtonText}>
-            <ThemedText style={styles.categoryButtonLabel}>Category</ThemedText>
-            <ThemedText style={styles.categoryButtonValue} numberOfLines={1}>
-              {currentCategoryDef?.name ?? 'Choose…'}
-            </ThemedText>
-          </View>
-          <ThemedText style={styles.categoryButtonChevron}>▾</ThemedText>
-        </Pressable>
-      </View>
-      <CategorySheet
-        visible={categorySheetOpen}
-        selectedId={category}
-        onSelect={setCategory}
-        onClose={() => setCategorySheetOpen(false)}
-        showAdult={appSettings.hentaiEnabled}
-      />
-      <ThemedView style={styles.searchBar}>
-        <TextInput
-          placeholder="Search AniList…"
-          placeholderTextColor={mutedColor}
-          value={filter}
-          onChangeText={setFilter}
-          style={[
-            styles.searchInput,
-            { backgroundColor: surfaceColor, borderColor, color: textColor },
-          ]}
-          autoCapitalize="none"
-          autoCorrect={false}
-          clearButtonMode="while-editing"
-        />
-        <Pressable
-          onPress={onRefresh}
-          disabled={refreshing || (progress != null)}
-          style={({ pressed }) => [
-            styles.refreshBtn,
-            { backgroundColor: surfaceColor, borderColor },
-            pressed && styles.refreshBtnPressed,
-            (refreshing || progress != null) && styles.refreshBtnDisabled,
-          ]}>
-          <ThemedText
-            style={[
-              styles.refreshBtnText,
-              (refreshing || progress != null) && styles.refreshBtnTextActive,
-            ]}>
-            ↻
-          </ThemedText>
-        </Pressable>
-      </ThemedView>
-      <View style={styles.filterButtonRow}>
-        {!inSearchMode ? (
-          <Pressable
-            onPress={() => setGenreSheetOpen(true)}
-            style={({ pressed }) => [
-              styles.genreButton,
-              { backgroundColor: surfaceColor, borderColor },
-              activeGenres.size > 0 && styles.genreButtonActive,
-              pressed && styles.genreButtonPressed,
-            ]}>
-            <ThemedText style={styles.genreButtonLabel}>Genres</ThemedText>
-            <ThemedText
-              style={[
-                styles.genreButtonValue,
-                activeGenres.size === 0 && styles.genreButtonValueAll,
-              ]}
-              numberOfLines={1}>
-              {activeGenres.size === 0
-                ? 'All'
-                : activeGenres.size === 1
-                  ? Array.from(activeGenres)[0]
-                  : `${activeGenres.size} selected`}
-            </ThemedText>
-            {activeGenres.size > 0 ? (
-              <Pressable
-                onPress={(e) => {
-                  e.stopPropagation();
-                  setActiveGenres(new Set());
-                }}
-                hitSlop={8}
-                style={styles.genreClearInline}>
-                <ThemedText style={styles.genreClearInlineText}>×</ThemedText>
-              </Pressable>
-            ) : (
-              <ThemedText style={styles.genreButtonChevron}>▾</ThemedText>
-            )}
-          </Pressable>
-        ) : null}
-        <Pressable
-          accessibilityLabel={starredOnly ? 'Show all anime' : 'Show only starred anime'}
-          accessibilityRole="button"
-          accessibilityState={{ selected: starredOnly }}
-          onPress={() => setStarredOnly((current) => !current)}
-          style={({ pressed }) => [
-            styles.starFilterButton,
-            inSearchMode && styles.starFilterButtonWide,
-            { backgroundColor: surfaceColor, borderColor },
-            starredOnly && styles.starFilterButtonActive,
-            pressed && styles.starFilterButtonPressed,
-          ]}>
-          <IconSymbol
-            size={18}
-            name="star.fill"
-            color={starredOnly ? '#fbbf24' : mutedColor}
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              void run(true);
+            }}
+            tintColor={Brand.primaryLight}
+            colors={[Brand.primary]}
           />
-          <ThemedText style={[styles.starFilterText, starredOnly && styles.starFilterTextActive]}>
-            Starred
+        }>
+        <UpdateBanner />
+        <View style={styles.header}>
+          <BrandWordmark style={styles.wordmark} />
+          <ThemedText style={styles.updated}>
+            {refreshing
+              ? 'Updating…'
+              : updatedAt != null
+                ? `Updated ${formatUpdatedAgo(updatedAt, now)}`
+                : loading
+                  ? 'Loading…'
+                  : ''}
           </ThemedText>
-          {favoriteIds.size > 0 ? (
-            <ThemedText style={styles.starFilterCount}>{favoriteIds.size}</ThemedText>
-          ) : null}
-        </Pressable>
-      </View>
-      <GenreFilterSheet
-        visible={genreSheetOpen}
-        available={genres}
-        selected={activeGenres}
-        onChange={setActiveGenres}
-        onClose={() => setGenreSheetOpen(false)}
-      />
-      {progress && !inSearchMode ? (
-        <View style={styles.progressTrack}>
-          <View
-            style={[
-              styles.progressFill,
-              { width: `${Math.min(100, (progress.pageDone / progress.totalPages) * 100)}%` },
-            ]}
-          />
         </View>
-      ) : (
-        <View style={styles.progressTrackEmpty} />
-      )}
-      <ThemedView style={styles.statusRow}>
-        {progress && !inSearchMode ? (
-          <ThemedText style={styles.resultCount}>
-            Loading {progress.phase} · {progress.itemCount} entries
-          </ThemedText>
+
+        {showAdult ? (
+          <View style={styles.segment}>
+            <SegmentButton
+              label="Discover"
+              selected={mode === 'discover'}
+              onPress={() => switchMode('discover')}
+            />
+            <SegmentButton
+              label="18+"
+              adult
+              selected={mode === 'adult'}
+              onPress={() => switchMode('adult')}
+            />
+          </View>
+        ) : null}
+
+        {loading && !feed ? (
+          <HomeSkeleton width={width} />
+        ) : visibleCount === 0 ? (
+          <Pressable onPress={() => void run(true)} style={styles.empty}>
+            <ThemedText style={styles.emptyTitle}>
+              {error ? "Couldn't load Discover" : 'Nothing here yet'}
+            </ThemedText>
+            <ThemedText style={styles.emptyText}>
+              {error ?? 'Pull to refresh, or tap to try AniList again.'}
+            </ThemedText>
+          </Pressable>
         ) : (
-          <ThemedText style={styles.resultCount}>
-            {visible.length} {visible.length === 1 ? 'result' : 'results'}
-            {inSearchMode
-              ? ` for "${filter.trim()}"${searching ? ' · checking AniList' : ''}${
-                  starredOnly ? ' · starred' : ''
-                }`
-              : `${statusFilterText}${lastUpdated != null ? ` · updated ${relativeAge(lastUpdated)}` : ''}`}
-          </ThemedText>
+          <>
+            {error ? <ThemedText style={styles.partialError}>{error}</ThemedText> : null}
+            {heroItems.length > 0 ? (
+              <>
+                <ScrollView
+                  ref={heroRef}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  onScroll={(event) => {
+                    const next = Math.round(event.nativeEvent.contentOffset.x / Math.max(width, 1));
+                    const clamped = Math.max(0, Math.min(heroItems.length - 1, next));
+                    setHeroIndex((current) => (current === clamped ? current : clamped));
+                  }}
+                  scrollEventThrottle={32}>
+                  {heroItems.map((item) => (
+                    <HeroSlide
+                      key={item.aid}
+                      item={item}
+                      width={width}
+                      now={now}
+                      onSearch={() => void searchTitle(item)}
+                      onDetails={() => openDetails(item)}
+                    />
+                  ))}
+                </ScrollView>
+                <View style={styles.dots}>
+                  {heroItems.map((item, index) => (
+                    <View
+                      key={item.aid}
+                      style={[styles.dot, index === heroIndex && styles.dotOn]}
+                    />
+                  ))}
+                </View>
+              </>
+            ) : null}
+            {policies.map((policy) => (
+              <PosterRow
+                key={policy.id}
+                policy={policy}
+                items={visibleItems(feed, policy.id, mode)}
+                now={now}
+                onSeeAll={() => openCategory(policy.seeAllCategory)}
+              />
+            ))}
+          </>
         )}
-      </ThemedView>
-      {error && !inSearchMode ? (
-        <Pressable onPress={onRefresh} style={styles.errorBanner}>
-          <ThemedText style={styles.errorText}>{error} — tap to retry</ThemedText>
-        </Pressable>
-      ) : null}
-      {hasSources === false && !inSearchMode ? <SourceSetupPrompt /> : null}
-      <FlatList
-        data={visible}
-        keyExtractor={(item) => String(item.aid)}
-        contentContainerStyle={styles.listContent}
-        columnWrapperStyle={styles.gridRow}
-        numColumns={2}
-        renderItem={renderItem}
-        initialNumToRender={8}
-        maxToRenderPerBatch={10}
-        windowSize={9}
-        ListEmptyComponent={
-          searching ? null : (
-            <ThemedView style={styles.empty}>
-              <ThemedText style={styles.note}>
-                {starredOnly ? 'No starred matches.' : 'No matches.'}
-              </ThemedText>
-            </ThemedView>
-          )
-        }
-        ListFooterComponent={
-          visible.length > 0 ? (
-            <Pressable
-              onPress={() => Linking.openURL(SPONSOR_URL)}
-              style={({ pressed }) => [styles.sponsorFooter, pressed && styles.sponsorFooterPressed]}>
-              <ThemedText style={styles.sponsorFooterText}>
-                Like this? Sponsor on GitHub ♥
-              </ThemedText>
-            </Pressable>
-          ) : null
-        }
-        keyboardShouldPersistTaps="handled"
-      />
+      </ScrollView>
     </ThemedView>
   );
 }
 
-function relativeAge(ts: number): string {
-  const mins = Math.floor((Date.now() - ts) / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 48) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+function visibleItems(
+  feed: HomeCache<AnimeDetail> | null,
+  rowId: string,
+  mode: DiscoverMode,
+): AnimeDetail[] {
+  const items = feed?.rows[rowId]?.items ?? [];
+  return mode === 'adult' ? onlyAdult(items) : excludeAdult(items, false);
 }
 
-function statusFilterLabel(activeGenres: Set<string>, starredOnly: boolean): string {
-  const parts: string[] = [];
-  if (starredOnly) parts.push('starred');
-  if (activeGenres.size === 1) {
-    parts.push(Array.from(activeGenres)[0]);
-  } else if (activeGenres.size > 1) {
-    parts.push(`${activeGenres.size} genres`);
+function openCategory(category: string) {
+  router.navigate({
+    pathname: '/browse',
+    params: { category, nonce: String(Date.now()) },
+  });
+}
+
+function openDetails(item: AnimeDetail) {
+  router.push({
+    pathname: '/anime/[aid]',
+    params: { aid: String(item.aid), item: JSON.stringify(item) },
+  });
+}
+
+async function searchTitle(item: AnimeDetail) {
+  try {
+    const sources = await loadSources();
+    if (sources.length === 0) {
+      Alert.alert(
+        'Add a source',
+        'Add a search URL in Settings and Anime DB will open this title in the shielded browser.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Add source', onPress: () => router.push('/settings') },
+        ],
+      );
+      return;
+    }
+    await launch(sources[0], item.title);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    Alert.alert('Could not open URL', msg);
   }
-  return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
 }
 
-function matchesLocalSearch(item: AnimeDetail, query: string): boolean {
-  const needle = query.toLowerCase();
-  const haystack = [
-    item.title,
-    item.season,
-    item.type,
-    ...(item.altTitles ?? []),
-    ...(item.genres ?? []),
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  return haystack.includes(needle);
-}
-
-function mergeSearchResults(local: AnimeDetail[], live: AnimeDetail[]): AnimeDetail[] {
-  const seen = new Set<number>();
-  const out: AnimeDetail[] = [];
-  for (const item of [...local, ...live]) {
-    if (seen.has(item.aid)) continue;
-    seen.add(item.aid);
-    out.push(item);
-  }
-  return out;
-}
-
-function SourceSetupPrompt() {
+function SegmentButton({
+  label,
+  selected,
+  adult,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  adult?: boolean;
+  onPress: () => void;
+}) {
   return (
     <Pressable
-      onPress={() => router.push('/settings')}
-      style={({ pressed }) => [styles.sourceSetupPrompt, pressed && styles.sourceSetupPromptPressed]}>
-      <ThemedText style={styles.sourceSetupTitle}>Add your first search source</ThemedText>
-      <ThemedText style={styles.sourceSetupText}>
-        Paste a search results URL in Settings; Anime DB will turn it into a reusable source.
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[
+        styles.segmentBtn,
+        selected && (adult ? styles.segmentBtnAdult : styles.segmentBtnOn),
+      ]}>
+      <ThemedText
+        style={[
+          styles.segmentLabel,
+          selected && (adult ? styles.segmentLabelAdult : styles.segmentLabelOn),
+        ]}>
+        {label}
       </ThemedText>
     </Pressable>
   );
 }
 
+function HeroSlide({
+  item,
+  width,
+  now,
+  onSearch,
+  onDetails,
+}: {
+  item: AnimeDetail;
+  width: number;
+  now: number;
+  onSearch: () => void;
+  onDetails: () => void;
+}) {
+  const image = item.bannerUrl || item.pictureUrl;
+  const year = yearOf(item);
+  const meta = [item.rating != null ? `★ ${item.rating.toFixed(1)}` : null, formatLabel(item.type), year]
+    .filter(Boolean)
+    .join('  ·  ');
+  const airing = airingLabel(item, now);
+  const synopsis = shortSynopsis(item.description);
+
+  return (
+    <View style={[styles.heroPage, { width }]}>
+      <View style={styles.heroCard}>
+        {image ? (
+          <Image source={{ uri: image }} style={StyleSheet.absoluteFill} contentFit="cover" />
+        ) : (
+          <View style={[StyleSheet.absoluteFill, styles.heroFallback]} />
+        )}
+        <LinearGradient
+          colors={['rgba(0,0,0,0.15)', 'rgba(0,0,0,0.2)', 'rgba(8,8,10,0.94)']}
+          locations={[0, 0.42, 1]}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        <View style={styles.heroBody}>
+          {airing ? (
+            <View style={styles.airingChip}>
+              <ThemedText lightColor="#fff" darkColor="#fff" style={styles.airingChipText}>
+                {airing}
+              </ThemedText>
+            </View>
+          ) : null}
+          <ThemedText
+            lightColor="#fff"
+            darkColor="#fff"
+            numberOfLines={2}
+            style={styles.heroTitle}>
+            {item.title}
+          </ThemedText>
+          {meta ? (
+            <ThemedText lightColor="#fff" darkColor="#fff" style={styles.heroMeta}>
+              {meta}
+            </ThemedText>
+          ) : null}
+          {synopsis ? (
+            <ThemedText lightColor="#fff" darkColor="#fff" numberOfLines={3} style={styles.heroSynopsis}>
+              {synopsis}
+            </ThemedText>
+          ) : null}
+          <View style={styles.heroActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Search ${item.title}`}
+              onPress={onSearch}
+              style={({ pressed }) => [styles.searchBtn, pressed && styles.btnPressed]}>
+              <ThemedText lightColor="#fff" darkColor="#fff" style={styles.searchBtnText}>
+                Search
+              </ThemedText>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Details for ${item.title}`}
+              onPress={onDetails}
+              style={({ pressed }) => [styles.detailsBtn, pressed && styles.btnPressed]}>
+              <ThemedText lightColor="#fff" darkColor="#fff" style={styles.detailsBtnText}>
+                Details
+              </ThemedText>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function PosterRow({
+  policy,
+  items,
+  now,
+  onSeeAll,
+}: {
+  policy: HomeRowPolicy;
+  items: AnimeDetail[];
+  now: number;
+  onSeeAll: () => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <View style={styles.row}>
+      <View style={styles.rowHeader}>
+        <ThemedText style={styles.rowTitle}>{policy.title}</ThemedText>
+        <Pressable accessibilityRole="button" onPress={onSeeAll} hitSlop={8}>
+          <ThemedText style={styles.seeAll}>See all</ThemedText>
+        </Pressable>
+      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.rowScroll}>
+        {items.map((item) => (
+          <PosterCard key={item.aid} item={item} now={now} onPress={() => openDetails(item)} />
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+function PosterCard({
+  item,
+  now,
+  onPress,
+}: {
+  item: AnimeDetail;
+  now: number;
+  onPress: () => void;
+}) {
+  const airing = airingLabel(item, now);
+  const meta = posterMeta(item);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={item.title}
+      onPress={onPress}
+      style={({ pressed }) => [styles.poster, pressed && styles.posterPressed]}>
+      <View style={styles.posterArt}>
+        {item.pictureUrl ? (
+          <Image source={{ uri: item.pictureUrl }} style={styles.posterImage} contentFit="cover" />
+        ) : (
+          <View style={styles.posterImage} />
+        )}
+        {item.rating != null ? (
+          <View style={styles.ratingBadge}>
+            <ThemedText lightColor="#fff" darkColor="#fff" style={styles.ratingBadgeText}>
+              ★ {item.rating.toFixed(1)}
+            </ThemedText>
+          </View>
+        ) : null}
+        {airing ? (
+          <View style={styles.posterAiring}>
+            <ThemedText lightColor="#fff" darkColor="#fff" numberOfLines={1} style={styles.posterAiringText}>
+              {airing}
+            </ThemedText>
+          </View>
+        ) : null}
+      </View>
+      <ThemedText numberOfLines={2} style={styles.posterTitle}>
+        {item.title}
+      </ThemedText>
+      {meta ? (
+        <ThemedText numberOfLines={2} style={styles.posterMeta}>
+          {meta}
+        </ThemedText>
+      ) : null}
+    </Pressable>
+  );
+}
+
+function HomeSkeleton({ width }: { width: number }) {
+  return (
+    <View>
+      <View style={[styles.heroPage, { width }]}>
+        <View style={[styles.heroCard, styles.skeletonBlock]} />
+      </View>
+      <View style={styles.row}>
+        <View style={[styles.skeletonLine, { width: 140 }]} />
+        <View style={styles.rowScroll}>
+          {Array.from({ length: 4 }).map((_, index) => (
+            <View key={index} style={styles.skeletonPoster} />
+          ))}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function formatLabel(type: string | null): string | null {
+  if (!type) return null;
+  switch (type) {
+    case 'TV':
+      return 'TV';
+    case 'TV_SHORT':
+      return 'TV Short';
+    case 'MOVIE':
+      return 'Movie';
+    case 'SPECIAL':
+      return 'Special';
+    case 'OVA':
+      return 'OVA';
+    case 'ONA':
+      return 'ONA';
+    case 'MUSIC':
+      return 'Music';
+    default:
+      return type;
+  }
+}
+
 function yearOf(item: AnimeDetail): string | null {
   if (item.startDate) {
-    const m = item.startDate.match(/^(\d{4})/);
-    if (m) return m[1];
+    const match = item.startDate.match(/^(\d{4})/);
+    if (match) return match[1];
   }
   if (item.season) {
-    const m = item.season.match(/(\d{4})/);
-    if (m) return m[1];
+    const match = item.season.match(/(\d{4})/);
+    if (match) return match[1];
   }
   return null;
 }
 
-const AnimeCard = memo(function AnimeCard({
-  item,
-  isFavorite,
-}: {
-  item: AnimeDetail;
-  isFavorite: boolean;
-}) {
-  const year = yearOf(item);
-  return (
-    <Pressable
-      onPress={() =>
-        router.push({
-          pathname: '/anime/[aid]',
-          params: { aid: String(item.aid), item: JSON.stringify(item) },
-        })
-      }
-      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-      <View style={styles.posterWrap}>
-        {item.pictureUrl ? (
-          <Image source={{ uri: item.pictureUrl }} style={styles.cardPoster} contentFit="cover" />
-        ) : (
-          <View style={styles.cardPosterFallback} />
-        )}
-        <LinearGradient
-          colors={['transparent', 'rgba(0,0,0,0.92)']}
-          locations={[0.45, 1]}
-          style={styles.posterGradient}
-          pointerEvents="none"
-        />
-        {isFavorite ? (
-          <View style={styles.favoriteCardBadge}>
-            <IconSymbol size={15} name="star.fill" color="#fbbf24" />
-          </View>
-        ) : null}
-        {item.rating != null && (
-          <View style={styles.ratingBadge}>
-            <ThemedText style={styles.ratingBadgeText}>★ {item.rating.toFixed(1)}</ThemedText>
-          </View>
-        )}
-        <View style={styles.cardOverlay} pointerEvents="none">
-          <ThemedText
-            type="defaultSemiBold"
-            numberOfLines={2}
-            lightColor="#fff"
-            darkColor="#fff"
-            style={styles.cardTitle}>
-            {item.title}
-          </ThemedText>
-          {year && (
-            <ThemedText lightColor="#fff" darkColor="#fff" style={styles.cardYear}>
-              {year}
-            </ThemedText>
-          )}
-        </View>
-      </View>
-    </Pressable>
-  );
-});
-
-function SkeletonBrowse({ label }: { label: string }) {
-  return (
-    <ThemedView style={styles.container}>
-      <View style={styles.progressTrackEmpty} />
-      <ThemedView style={styles.statusRow}>
-        <ThemedText style={styles.resultCount}>Loading {label}…</ThemedText>
-      </ThemedView>
-      <View style={styles.skeletonGrid}>
-        {Array.from({ length: 8 }).map((_, i) => (
-          <SkeletonCard key={i} />
-        ))}
-      </View>
-    </ThemedView>
-  );
+function shortSynopsis(text: string): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (clean.length <= 180) return clean;
+  const sliced = clean.slice(0, 180).replace(/\s+\S*$/, '');
+  return `${sliced || clean.slice(0, 180)}…`;
 }
 
-function SkeletonCard() {
-  const opacity = useRef(new Animated.Value(0.35)).current;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.7, duration: 850, useNativeDriver: true }),
-        Animated.timing(opacity, { toValue: 0.35, duration: 850, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [opacity]);
-  return (
-    <Animated.View style={[styles.skeletonCard, { opacity }]}>
-      <View style={styles.skeletonPoster} />
-    </Animated.View>
-  );
+function airingLabel(item: AnimeDetail, now: number): string | null {
+  if (item.nextEpisode == null || item.nextAiringAt == null) return null;
+  const countdown = formatAiringCountdown(item.nextAiringAt, now);
+  if (!countdown) return null;
+  return `Ep ${item.nextEpisode} · ${countdown}`;
+}
+
+function posterMeta(item: AnimeDetail): string {
+  return [
+    formatLabel(item.type),
+    item.episodeCount != null ? `${item.episodeCount} ep` : null,
+    item.duration ? `${item.duration}m` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
-  note: { opacity: 0.7 },
-  appHeader: {
+  scroll: { paddingBottom: 28 },
+  header: {
     paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 0,
-  },
-  wordmark: { width: 184, height: 44 },
-  categoryButtonRow: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4 },
-  categoryButton: {
+    paddingTop: 4,
+    paddingBottom: 4,
     flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
     gap: 12,
   },
-  categoryButtonPressed: { opacity: 0.85 },
-  categoryButtonText: { flex: 1, gap: 1 },
-  categoryButtonLabel: { fontSize: 11, opacity: 0.55, textTransform: 'uppercase', letterSpacing: 0.6 },
-  categoryButtonValue: { fontSize: 15, fontWeight: '700', color: Brand.primaryLight },
-  categoryButtonChevron: { fontSize: 16, opacity: 0.6 },
-  searchBar: { paddingHorizontal: 12, paddingTop: 8, flexDirection: 'row', gap: 8, alignItems: 'center' },
-  searchInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-  },
-  refreshBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  refreshBtnPressed: { opacity: 0.6 },
-  refreshBtnDisabled: { opacity: 0.4 },
-  refreshBtnText: { fontSize: 18, fontWeight: '600' },
-  refreshBtnTextActive: { color: Brand.primaryLight },
-  filterButtonRow: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4, flexDirection: 'row', gap: 8 },
-  genreButton: {
+  wordmark: { width: 168, height: 40 },
+  updated: { fontSize: 12, opacity: 0.55, marginBottom: 6, flexShrink: 1, textAlign: 'right' },
+  segment: {
     flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 10,
-    borderWidth: 1,
-    gap: 10,
-  },
-  genreButtonActive: { borderColor: Brand.primary },
-  genreButtonPressed: { opacity: 0.85 },
-  genreButtonLabel: { fontSize: 12, opacity: 0.55, textTransform: 'uppercase', letterSpacing: 0.5 },
-  genreButtonValue: { fontSize: 14, fontWeight: '600', flex: 1, color: Brand.primaryLight },
-  genreButtonValueAll: { color: Colors.dark.text, opacity: 0.7, fontWeight: '500' },
-  genreButtonChevron: { fontSize: 14, opacity: 0.55 },
-  genreClearInline: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.10)',
-  },
-  genreClearInlineText: { fontSize: 16, lineHeight: 18, fontWeight: '700' },
-  starFilterButton: {
-    alignItems: 'center',
-    borderRadius: 10,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 7,
-    justifyContent: 'center',
-    minHeight: 40,
-    minWidth: 112,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  starFilterButtonWide: { flex: 1 },
-  starFilterButtonActive: {
-    backgroundColor: 'rgba(251,191,36,0.12)',
-    borderColor: 'rgba(251,191,36,0.48)',
-  },
-  starFilterButtonPressed: { opacity: 0.78 },
-  starFilterText: { fontSize: 13, fontWeight: '700', opacity: 0.72 },
-  starFilterTextActive: { color: '#fbbf24', opacity: 1 },
-  starFilterCount: {
-    minWidth: 20,
-    overflow: 'hidden',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.11)',
-    color: Colors.dark.text,
-    fontSize: 11,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  progressTrack: {
-    height: 2,
-    marginHorizontal: 12,
+    marginHorizontal: 16,
     marginTop: 8,
-    borderRadius: 999,
-    backgroundColor: 'rgba(139,92,246,0.15)',
-    overflow: 'hidden',
-  },
-  progressTrackEmpty: { height: 2, marginHorizontal: 12, marginTop: 8 },
-  progressFill: { height: '100%', backgroundColor: Brand.primary, borderRadius: 999 },
-  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6 },
-  resultCount: { fontSize: 12, opacity: 0.55 },
-  errorBanner: { marginHorizontal: 12, padding: 10, borderRadius: 8, backgroundColor: 'rgba(220,80,80,0.15)' },
-  errorText: { color: '#e57373', fontSize: 13 },
-  sourceSetupPrompt: {
-    marginHorizontal: 12,
-    marginBottom: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 10,
+    marginBottom: 4,
+    padding: 4,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(139,92,246,0.45)',
-    backgroundColor: 'rgba(139,92,246,0.12)',
-    gap: 3,
+    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 4,
   },
-  sourceSetupPromptPressed: { opacity: 0.75 },
-  sourceSetupTitle: { color: Brand.primaryLight, fontWeight: '800', fontSize: 14 },
-  sourceSetupText: { fontSize: 12, opacity: 0.72, lineHeight: 16 },
-  listContent: { paddingHorizontal: 8, paddingBottom: 16 },
-  gridRow: { gap: 8, paddingHorizontal: 4 },
-  card: { flex: 1, marginBottom: 12 },
-  cardPressed: { opacity: 0.75, transform: [{ scale: 0.98 }] },
-  posterWrap: { position: 'relative', borderRadius: 10, overflow: 'hidden' },
-  cardPoster: { width: '100%', aspectRatio: 2 / 3, backgroundColor: '#1a1a1c' },
-  cardPosterFallback: { width: '100%', aspectRatio: 2 / 3, backgroundColor: '#1a1a1c' },
-  posterGradient: { position: 'absolute', left: 0, right: 0, bottom: 0, top: 0 },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentBtnOn: { backgroundColor: 'rgba(103,232,249,0.16)' },
+  segmentBtnAdult: { backgroundColor: 'rgba(251,113,133,0.18)' },
+  segmentLabel: { fontSize: 13, fontWeight: '700', opacity: 0.6 },
+  segmentLabelOn: { color: '#67e8f9', opacity: 1 },
+  segmentLabelAdult: { color: '#fda4af', opacity: 1 },
+  partialError: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    fontSize: 12,
+    color: '#e57373',
+  },
+  heroPage: { paddingTop: 12 },
+  heroCard: {
+    marginHorizontal: 16,
+    height: 430,
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: '#141416',
+  },
+  heroFallback: { backgroundColor: '#1a1a1c' },
+  heroBody: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    gap: 8,
+  },
+  airingChip: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  airingChipText: { fontSize: 12, fontWeight: '700' },
+  heroTitle: {
+    fontSize: 28,
+    lineHeight: 32,
+    fontWeight: '800',
+    textShadowColor: 'rgba(0,0,0,0.45)',
+    textShadowRadius: 8,
+  },
+  heroMeta: { fontSize: 13, fontWeight: '700', opacity: 0.92 },
+  heroSynopsis: { fontSize: 13, lineHeight: 18, opacity: 0.88 },
+  heroActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  searchBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    backgroundColor: Brand.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchBtnText: { fontSize: 15, fontWeight: '800' },
+  detailsBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+  detailsBtnText: { fontSize: 15, fontWeight: '700' },
+  btnPressed: { opacity: 0.82 },
+  dots: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+  },
+  dotOn: { width: 16, backgroundColor: '#fff' },
+  row: { marginTop: 18 },
+  rowHeader: {
+    paddingHorizontal: 16,
+    marginBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  rowTitle: { fontSize: 18, fontWeight: '800' },
+  seeAll: { color: Brand.primaryLight, fontSize: 13, fontWeight: '700' },
+  rowScroll: { flexDirection: 'row', paddingLeft: 16, paddingRight: 6 },
+  poster: { width: 132, marginRight: 10 },
+  posterPressed: { opacity: 0.8 },
+  posterArt: { borderRadius: 12, overflow: 'hidden', backgroundColor: '#1a1a1c' },
+  posterImage: { width: 132, height: 198, backgroundColor: '#1a1a1c' },
   ratingBadge: {
     position: 'absolute',
-    top: 6,
-    right: 6,
+    top: 8,
+    right: 8,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-  },
-  favoriteCardBadge: {
-    position: 'absolute',
-    top: 6,
-    left: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(251,191,36,0.42)',
     backgroundColor: 'rgba(0,0,0,0.72)',
   },
-  ratingBadgeText: { color: '#fff', fontSize: 11, fontWeight: '600' },
-  cardOverlay: { position: 'absolute', left: 8, right: 8, bottom: 8 },
-  cardTitle: { fontSize: 13, lineHeight: 16, textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 4 },
-  cardYear: { fontSize: 11, opacity: 0.85, marginTop: 2 },
-  empty: { padding: 32, alignItems: 'center', flex: 1 },
-  sponsorFooter: {
-    paddingVertical: 18,
-    paddingHorizontal: 12,
-    alignItems: 'center',
+  ratingBadgeText: { fontSize: 11, fontWeight: '700' },
+  posterAiring: {
+    position: 'absolute',
+    left: 6,
+    right: 6,
+    bottom: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: 'rgba(0,0,0,0.72)',
   },
-  sponsorFooterPressed: { opacity: 0.5 },
-  sponsorFooterText: { fontSize: 12, opacity: 0.45 },
-  skeletonGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8 },
-  skeletonCard: { width: '50%', padding: 4 },
+  posterAiringText: { fontSize: 11, fontWeight: '700' },
+  posterTitle: { marginTop: 8, fontSize: 13, lineHeight: 16, fontWeight: '700' },
+  posterMeta: { marginTop: 3, fontSize: 11, lineHeight: 14, opacity: 0.62 },
+  empty: { paddingHorizontal: 28, paddingVertical: 48, alignItems: 'center', gap: 8 },
+  emptyTitle: { fontSize: 18, fontWeight: '800' },
+  emptyText: { fontSize: 13, opacity: 0.65, textAlign: 'center', lineHeight: 18 },
+  skeletonBlock: { backgroundColor: 'rgba(127,127,127,0.16)' },
+  skeletonLine: {
+    height: 16,
+    marginLeft: 16,
+    marginBottom: 10,
+    borderRadius: 6,
+    backgroundColor: 'rgba(127,127,127,0.16)',
+  },
   skeletonPoster: {
-    width: '100%',
-    aspectRatio: 2 / 3,
-    borderRadius: 10,
-    backgroundColor: 'rgba(127,127,127,0.18)',
+    width: 132,
+    height: 198,
+    marginRight: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(127,127,127,0.16)',
   },
 });
