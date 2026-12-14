@@ -9,6 +9,9 @@
 - **Update available** banner on launch (about once a day) and a Check for updates action in Settings. It reads GitHub Releases and stays quiet when offline.
 - Search failures say the search failed instead of "No matches". The detail screen reloads sources whenever it is focused.
 
+### Changed
+- The release APK is arm64-v8a only. R8 and resource shrinking are on, and native libraries are compressed the same way as the v0.4.0 sideload build.
+
 ## v0.3.0 — 2026-05-09
 
 ### Added

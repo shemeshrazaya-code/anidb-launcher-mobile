@@ -11,4 +11,16 @@
 -keep class com.swmansion.reanimated.** { *; }
 -keep class com.facebook.react.turbomodule.** { *; }
 
-# Add any project specific keep options here:
+# JS looks up ShieldedBrowser by name. GeckoView's own consumer rules keep
+# org.mozilla.geckoview and its JNI entry points.
+-keep class com.anonymous.anidblaunchermobile.ShieldedBrowserModule { *; }
+-keep class com.anonymous.anidblaunchermobile.ShieldedBrowserPackage { *; }
+-keep class com.anonymous.anidblaunchermobile.ShieldedBrowserActivity { *; }
+
+# SnakeYAML (pulled in by GeckoView) references desktop java.beans, which
+# Android does not ship. GeckoView already dontwarns the related scanner.
+-dontwarn java.beans.BeanInfo
+-dontwarn java.beans.FeatureDescriptor
+-dontwarn java.beans.IntrospectionException
+-dontwarn java.beans.Introspector
+-dontwarn java.beans.PropertyDescriptor
