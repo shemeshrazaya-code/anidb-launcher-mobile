@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.5.0 — 2026-12-14
+
+### Added
+- **Home** is the landing tab: a swipeable trending hero (banner, rating, format, year, synopsis, Search and Details) and poster rows for Trending Now, Airing This Season, New This Week, Upcoming, and All-Time Popular. Airing cards show the next episode and countdown when AniList has one. Each row has See all.
+- **Show 18+ content** in Settings, off by default. When on, Home gets an 18+ section (Trending, New, Top Rated) and search can include adult titles. The Hentai category asks AniList for `isAdult: true` titles again.
+- Home refreshes trending and airing every few hours and the other rows at least daily, including when the app returns to the foreground. Pull to refresh replaces stale rows. The header shows when the list was updated.
+- **Update available** banner on launch (about once a day) and a Check for updates action in Settings. It reads GitHub Releases and stays quiet when offline.
+- Search failures say the search failed instead of "No matches". The detail screen reloads sources whenever it is focused.
+
 ## v0.3.0 — 2026-05-09
 
 ### Added

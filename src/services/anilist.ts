@@ -1,5 +1,8 @@
 import { AnimeDetail } from '@/src/types/anime';
+
+import { anilistIsAdultVariable } from './adult-filter';
 import { readCacheJson, writeCacheJson } from './cache-storage';
+import { fuzzyDateOffset } from './fuzzy-date';
 
 const API_URL = 'https://graphql.anilist.co';
 const RATE_LIMIT_DELAY_MS = 1200;
@@ -14,13 +17,16 @@ const MEDIA_FIELDS = `
   description(asHtml: false)
   averageScore
   popularity
-  coverImage { medium large }
+  coverImage { medium large extraLarge }
+  bannerImage
+  duration
   format
   episodes
   genres
   season
   seasonYear
   startDate { year month day }
+  nextAiringEpisode { airingAt episode }
   isAdult
 `;
 
@@ -33,11 +39,14 @@ const BROWSE_QUERY = `query (
   $format: MediaFormat,
   $genres: [String],
   $startDateGreater: FuzzyDateInt,
-  $startDateLesser: FuzzyDateInt
+  $startDateLesser: FuzzyDateInt,
+  $isAdult: Boolean,
+  $season: MediaSeason,
+  $seasonYear: Int
 ) {
   Page(page: $page, perPage: $perPage) {
     pageInfo { hasNextPage currentPage total }
-    media(type: ANIME, sort: $sort, status: $status, status_in: $statusIn, format: $format, genre_in: $genres, startDate_greater: $startDateGreater, startDate_lesser: $startDateLesser) { ${MEDIA_FIELDS} }
+    media(type: ANIME, sort: $sort, status: $status, status_in: $statusIn, format: $format, genre_in: $genres, startDate_greater: $startDateGreater, startDate_lesser: $startDateLesser, isAdult: $isAdult, season: $season, seasonYear: $seasonYear) { ${MEDIA_FIELDS} }
   }
 }`;
 
@@ -82,8 +91,7 @@ const HOUR_MS = 3_600_000;
 
 /** A date `offsetDays` from now as an AniList FuzzyDateInt (YYYYMMDD). */
 function fuzzyDate(offsetDays: number): number {
-  const d = new Date(Date.now() + offsetDays * 86_400_000);
-  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  return fuzzyDateOffset(offsetDays);
 }
 
 export const CATEGORIES: CategoryDef[] = [
@@ -189,11 +197,21 @@ export const CATEGORIES: CategoryDef[] = [
     id: 'hentai',
     name: 'Hentai',
     description: 'Adult anime — popularity and score blend',
+    // AniList hides adult media unless isAdult is true, so a genre filter
+    // alone comes back empty for a logged-out client.
     phases: [
-      { vars: { sort: ['POPULARITY_DESC'], genres: ['Hentai'] }, pages: 40, label: 'hentai (popular)' },
-      { vars: { sort: ['SCORE_DESC'], genres: ['Hentai'] }, pages: 30, label: 'hentai (top-rated)' },
+      {
+        vars: { sort: ['POPULARITY_DESC'], genres: ['Hentai'], isAdult: true },
+        pages: 40,
+        label: 'hentai (popular)',
+      },
+      {
+        vars: { sort: ['SCORE_DESC'], genres: ['Hentai'], isAdult: true },
+        pages: 30,
+        label: 'hentai (top-rated)',
+      },
     ],
-    cacheKey: 'anilist-cache-hentai-v2',
+    cacheKey: 'anilist-cache-hentai-v3',
     adult: true,
   },
 ];
@@ -211,13 +229,16 @@ interface AniListMedia {
   description?: string;
   averageScore?: number | null;
   popularity?: number | null;
-  coverImage?: { medium?: string; large?: string };
+  coverImage?: { medium?: string; large?: string; extraLarge?: string };
+  bannerImage?: string | null;
+  duration?: number | null;
   format?: string | null;
   episodes?: number | null;
   genres?: string[];
   season?: string | null;
   seasonYear?: number | null;
   startDate?: { year?: number | null; month?: number | null; day?: number | null };
+  nextAiringEpisode?: { airingAt?: number | null; episode?: number | null } | null;
   isAdult?: boolean;
 }
 
@@ -252,9 +273,20 @@ export class AniListError extends Error {}
 const TAG_RE = /<[^>]+>/g;
 const BR_RE = /<br\s*\/?>/gi;
 
+function decodeBasicEntities(s: string): string {
+  return s
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#(?:0*39|x0*27);/gi, "'")
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
 function stripHtml(s: string | undefined | null): string {
   if (!s) return '';
-  return s.replace(BR_RE, '\n').replace(TAG_RE, '').trim();
+  return decodeBasicEntities(s.replace(BR_RE, '\n').replace(TAG_RE, '')).trim();
 }
 
 function mediaToDetail(m: AniListMedia): AnimeDetail {
@@ -274,7 +306,7 @@ function mediaToDetail(m: AniListMedia): AnimeDetail {
   const avg = m.averageScore;
   const rating = avg != null ? avg / 10.0 : null;
   const cover = m.coverImage || {};
-  const pictureUrl = cover.large || cover.medium || null;
+  const pictureUrl = cover.extraLarge || cover.large || cover.medium || null;
   const genres = (m.genres || []).filter(Boolean);
 
   const sd = m.startDate || {};
@@ -312,6 +344,10 @@ function mediaToDetail(m: AniListMedia): AnimeDetail {
     isAdult: !!m.isAdult,
     startDate,
     altTitles: altTitles.length > 0 ? altTitles : null,
+    bannerUrl: m.bannerImage || null,
+    duration: m.duration ?? null,
+    nextEpisode: m.nextAiringEpisode?.episode ?? null,
+    nextAiringAt: m.nextAiringEpisode?.airingAt ?? null,
   };
 }
 
@@ -412,6 +448,10 @@ export async function getCategory(category: CategoryId, opts: FetchOptions = {})
       const data = await postGraphql<AniListPageResponse['data']>(BROWSE_QUERY, {
         page,
         perPage: 50,
+        // Logged-out AniList defaults isAdult to false and drops adult media.
+        // Adult categories opt in; everything else stays explicit so a null
+        // variable cannot leak 18+ titles into a safe list.
+        isAdult: def.adult === true,
         ...phaseVars,
       });
       for (const m of data.Page.media) {
@@ -486,6 +526,19 @@ export async function getAnimeById(aid: number): Promise<AnimeDetail | null> {
   return data.Media ? mediaToDetail(data.Media) : null;
 }
 
+/** One page of browse results. Home rows use this so they don't download a whole category. */
+export async function fetchMediaPage(
+  vars: Record<string, unknown>,
+  perPage = 20,
+): Promise<AnimeDetail[]> {
+  const data = await postGraphql<AniListPageResponse['data']>(BROWSE_QUERY, {
+    page: 1,
+    perPage,
+    ...vars,
+  });
+  return data.Page.media.filter((m) => m.id != null).map(mediaToDetail);
+}
+
 export async function searchAnime(
   query: string,
   opts: { includeAdult?: boolean } = {},
@@ -495,7 +548,7 @@ export async function searchAnime(
     search: query.trim(),
     page: 1,
     perPage: 50,
-    isAdult: opts.includeAdult ?? null,
+    isAdult: anilistIsAdultVariable(opts.includeAdult === true),
   });
   return data.Page.media.map(mediaToDetail);
 }

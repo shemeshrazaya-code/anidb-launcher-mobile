@@ -11,6 +11,11 @@ const TAB_ACCENTS: Record<string, { color: string; soft: string; border: string 
     soft: 'rgba(103, 232, 249, 0.18)',
     border: 'rgba(103, 232, 249, 0.32)',
   },
+  browse: {
+    color: '#93c5fd',
+    soft: 'rgba(147, 197, 253, 0.18)',
+    border: 'rgba(147, 197, 253, 0.34)',
+  },
   favorites: {
     color: '#fbbf24',
     soft: 'rgba(251, 191, 36, 0.18)',

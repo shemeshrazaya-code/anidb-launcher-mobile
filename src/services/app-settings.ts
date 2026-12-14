@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import { ADULT_CONTENT_DEFAULT } from './adult-filter';
 import { readJson, writeJson } from './storage';
 
 export interface AppSettings {
-  /** Adult ("Hentai") category visible in the picker. */
+  /**
+   * Opt-in 18+ content: Home's 18+ section, the Hentai category, and adult
+   * titles in search. Off until the user turns it on.
+   */
   hentaiEnabled: boolean;
 }
 
 const STORAGE_KEY = 'app-settings-v1';
-const DEFAULTS: AppSettings = { hentaiEnabled: true };
+const DEFAULTS: AppSettings = { hentaiEnabled: ADULT_CONTENT_DEFAULT };
 
 export async function loadAppSettings(): Promise<AppSettings> {
   const stored = await readJson<AppSettings | null>(STORAGE_KEY, null);

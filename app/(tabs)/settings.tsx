@@ -16,10 +16,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ImportSourcesSheet } from '@/components/import-sources-sheet';
+import { UpdateBanner } from '@/components/update-banner';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Brand, Colors } from '@/constants/theme';
 import { useThemeColor } from '@/hooks/use-theme-color';
+import { useAppUpdate } from '@/src/services/app-update';
 import { useAppSettings } from '@/src/services/app-settings';
 import { BACKGROUND_PRESETS, useAppBackground } from '@/src/services/background';
 import { addSource, loadSources, removeSource, saveSources } from '@/src/services/sources';
@@ -38,6 +40,7 @@ export default function SettingsScreen() {
   const mutedColor = useThemeColor({}, 'muted');
   const { config: bgConfig, setVariant: setBgVariant, setCustomUri: setBgCustomUri, clearCustom: clearBgCustom } = useAppBackground();
   const { settings: appSettings, setHentaiEnabled } = useAppSettings();
+  const { check: checkForUpdate, checking: checkingUpdate } = useAppUpdate();
   const [sources, setSources] = useState<Source[]>([]);
   const [name, setName] = useState('');
   const [tmpl, setTmpl] = useState('');
@@ -131,6 +134,23 @@ export default function SettingsScreen() {
     }
   }, [name, tmpl, refresh]);
 
+  const onCheckUpdates = useCallback(async () => {
+    const result = await checkForUpdate({ force: true });
+    if (result.status === 'current') {
+      Alert.alert('Up to date', `Anime DB ${APP_VERSION} is the latest release.`);
+    } else if (result.status === 'update') {
+      Alert.alert('Update available', `Version ${result.offer.version} is ready to download.`, [
+        { text: 'Not now', style: 'cancel' },
+        {
+          text: 'Download',
+          onPress: () => {
+            Linking.openURL(result.offer.url).catch(() => {});
+          },
+        },
+      ]);
+    }
+  }, [checkForUpdate]);
+
   const onDelete = useCallback(
     (sourceName: string) => {
       Alert.alert(`Delete "${sourceName}"?`, undefined, [
@@ -153,6 +173,7 @@ export default function SettingsScreen() {
       <View style={styles.appHeader}>
         <ThemedText style={styles.appTitle}>Settings</ThemedText>
       </View>
+      <UpdateBanner />
       <ThemedView style={styles.section}>
         <ThemedText type="subtitle">Search sources</ThemedText>
         <ThemedText style={styles.help}>
@@ -314,9 +335,10 @@ export default function SettingsScreen() {
         <ThemedText type="subtitle">Content</ThemedText>
         <View style={[styles.toggleRow, { backgroundColor: surfaceColor, borderColor }]}>
           <View style={styles.toggleText}>
-            <ThemedText style={styles.toggleLabel}>Show Hentai category</ThemedText>
+            <ThemedText style={styles.toggleLabel}>Show 18+ content</ThemedText>
             <ThemedText style={styles.toggleDesc}>
-              Adds (or hides) the Hentai category in the picker. Doesn&apos;t affect search or other categories.
+              Off by default. Turns on an 18+ section on Home, the Hentai category in Browse, and
+              adult titles in search.
             </ThemedText>
           </View>
           <Switch
@@ -334,6 +356,14 @@ export default function SettingsScreen() {
           <ThemedText style={styles.aboutLabel}>Version</ThemedText>
           <ThemedText style={styles.aboutValue}>{APP_VERSION}</ThemedText>
         </ThemedView>
+        <Pressable
+          onPress={onCheckUpdates}
+          disabled={checkingUpdate}
+          style={({ pressed }) => [styles.aboutLink, pressed && styles.aboutLinkPressed]}>
+          <ThemedText style={styles.aboutLinkText}>
+            {checkingUpdate ? 'Checking for updates…' : 'Check for updates'}
+          </ThemedText>
+        </Pressable>
         <Pressable
           onPress={() => Linking.openURL(REPO_URL)}
           style={({ pressed }) => [styles.aboutLink, pressed && styles.aboutLinkPressed]}>

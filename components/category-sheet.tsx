@@ -22,7 +22,7 @@ interface Props {
   showAdult?: boolean;
 }
 
-export function CategorySheet({ visible, selectedId, onSelect, onClose, showAdult = true }: Props) {
+export function CategorySheet({ visible, selectedId, onSelect, onClose, showAdult = false }: Props) {
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const slide = useRef(new Animated.Value(0)).current;
