@@ -2,10 +2,11 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { getRecent, Recent, remember } from '@/src/services/recent';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   AppState,
+  FlatList,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,6 +16,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { discover, views, type ViewName } from '@/src/services/discovery';
+import { loadFavoriteItems } from '@/src/services/favorites';
 import { BrandWordmark } from '@/components/brand-wordmark';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -26,7 +29,7 @@ import {
   HOME_HERO_COUNT,
   DISCOVERY_POLICIES,
   HomeCache,
-  HomeRowPolicy,
+
   formatAiringCountdown,
   formatUpdatedAgo,
   oldestFetchedAt,
@@ -51,10 +54,15 @@ export default function HomeScreen() {
   const [heroIndex, setHeroIndex] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [recent, setRecent] = useState<Recent[]>([]);
+  const [view, setView] = useState<ViewName>('Explore');
+  const [favorites, setFavorites] = useState<AnimeDetail[]>([]);
+  const [seed, setSeed] = useState(() => Date.now());
+  const [previous, setPrevious] = useState<AnimeDetail[]>([]);
   const [needsSource, setNeedsSource] = useState(false);
   useFocusEffect(useCallback(() => {
     let active = true;
     const refresh = () => {
+      loadFavoriteItems().then(items => { if (active) setFavorites(items); }).catch(() => {});
       getRecent().then(rows => { if (active) setRecent(rows); });
       loadSources().then(rows => { if (active) setNeedsSource(!rows.length); });
     };
@@ -131,18 +139,35 @@ export default function HomeScreen() {
   }, [run]);
 
   const policies = mode === 'adult' ? ADULT_HOME_ROW_POLICIES : DISCOVERY_POLICIES;
-  const heroItems = visibleItems(feed, mode === 'adult' ? 'adult-trending' : 'trending', mode).slice(
-    0,
-    HOME_HERO_COUNT,
-  );
+  const selection = useMemo(() => {
+    if (mode === 'adult') {
+      const seen = new Set(recent.map(r => r.item.aid));
+      const take = (item: AnimeDetail) => !seen.has(item.aid) && !!seen.add(item.aid);
+      const hero = visibleItems(feed, 'adult-trending', mode).slice(0, HOME_HERO_COUNT).filter(take);
+      const shelves = ADULT_HOME_ROW_POLICIES.map(policy => ({
+        ...policy, items: visibleItems(feed, policy.id, mode).filter(take),
+      }));
+      return {hero, shelves, poolSize: 0};
+    }
+    return discover(feed, view, recent.map(r => r.item), favorites, now, seed, previous);
+  }, [mode, feed, view, recent, favorites, now, seed, previous]);
+  const {hero: heroItems, shelves} = selection;
+  const showRecent = mode === 'adult' || view === 'Explore';
+  const mixing = mode === 'discover' && view === 'Mix';
   const updatedAt = oldestFetchedAt(
     feed,
     policies.map((policy) => policy.id),
   );
-  const visibleCount = policies.reduce(
-    (sum, policy) => sum + visibleItems(feed, policy.id, mode).length,
-    0,
-  );
+  const visibleCount = heroItems.length + shelves.reduce((n, row) => n + row.items.length, 0);
+  const chooseView = (next: ViewName) => {
+    if (next === 'Mix' && mixing) {
+      setPrevious([...heroItems, ...shelves.flatMap(row => row.items)]);
+      setSeed(s => s + 1);
+    }
+    setView(next);
+    setHeroIndex(0);
+    heroRef.current?.scrollTo({ x: 0, animated: false });
+  };
 
   const switchMode = (next: DiscoverMode) => {
     setMode(next);
@@ -193,7 +218,19 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {needsSource && (
+        {mode === 'discover' && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.views}>
+            {views.map(option => (
+              <Pressable key={option} accessibilityRole="button" accessibilityState={{selected: option === view}}
+                onPress={() => chooseView(option)} style={[styles.viewButton, option === view && styles.selectedView]}>
+                <ThemedText style={[styles.viewText, option === view && styles.selectedText]}>
+                  {option === 'Mix' ? mixing && selection.poolSize > 1 ? '↻ Shuffle' : 'Mix' : option}
+                </ThemedText>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
+        {needsSource && showRecent && (
           <Pressable accessibilityRole="button" onPress={() => router.push('/settings')}
             style={({pressed}) => [styles.setup, {opacity: pressed ? 0.72 : 1}]}>
             <View style={{flex: 1}}>
@@ -203,7 +240,7 @@ export default function HomeScreen() {
             <ThemedText style={styles.setupArrow}>›</ThemedText>
           </Pressable>
         )}
-        {!!shelf.length && (
+        {showRecent && !!shelf.length && (
           <View style={styles.row}>
             <View style={styles.rowHeader}>
               <ThemedText style={styles.rowTitle}>Recently opened</ThemedText>
@@ -220,12 +257,15 @@ export default function HomeScreen() {
             </ScrollView>
           </View>
         )}
-        <ThemedText style={{marginHorizontal: 16, marginBottom: 12, opacity: 0.65, fontSize: 12}}>
-          Catalog: AniList · Kitsu · MyAnimeList (via Jikan)
-        </ThemedText>
-        {loading && !feed ? (
+        {loading && visibleCount === 0 ? (
           <HomeSkeleton width={width} />
-        ) : visibleCount === 0 ? (
+        ) : visibleCount === 0 && !(showRecent && shelf.length) ? (
+          mixing && !error ? (
+            <Pressable onPress={() => chooseView('Explore')} style={styles.empty}>
+              <ThemedText style={styles.emptyTitle}>No fresh picks right now</ThemedText>
+              <ThemedText style={styles.seeAll}>Back to Explore</ThemedText>
+            </Pressable>
+          ) :
           <Pressable onPress={() => void run(true)} style={styles.empty}>
             <ThemedText style={styles.emptyTitle}>
               {error ? "Couldn't load Discover" : 'Nothing here yet'}
@@ -261,27 +301,28 @@ export default function HomeScreen() {
                     />
                   ))}
                 </ScrollView>
-                <View style={styles.dots}>
+                {heroItems.length > 1 && <View style={styles.dots}>
                   {heroItems.map((item, index) => (
                     <View
                       key={item.aid}
                       style={[styles.dot, index === heroIndex && styles.dotOn]}
                     />
                   ))}
-                </View>
+                </View>}
               </>
             ) : null}
-            {policies.map((policy) => (
+            {shelves.map((policy) => (
               <PosterRow
-                key={policy.id}
+                key={mixing ? String(seed) : policy.id}
                 policy={policy}
-                items={visibleItems(feed, policy.id, mode)}
+                items={policy.items}
                 now={now}
                 onSeeAll={policy.seeAllCategory ? () => openCategory(policy.seeAllCategory!) : undefined}
               />
             ))}
           </>
         )}
+        <ThemedText style={styles.credits}>{mode === 'adult' ? 'AniList' : 'AniList  ·  Kitsu  ·  MyAnimeList via Jikan'}</ThemedText>
       </ScrollView>
     </ThemedView>
   );
@@ -395,7 +436,7 @@ function HeroSlide({
           <View style={[StyleSheet.absoluteFill, styles.heroFallback]} />
         )}
         <LinearGradient
-          colors={['rgba(0,0,0,0.15)', 'rgba(0,0,0,0.2)', 'rgba(8,8,10,0.94)']}
+          colors={['rgba(0,0,0,0.15)', 'rgba(6,5,16,0.54)', 'rgba(8,8,10,0.94)']}
           locations={[0, 0.42, 1]}
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
@@ -421,7 +462,7 @@ function HeroSlide({
             </ThemedText>
           ) : null}
           {synopsis ? (
-            <ThemedText lightColor="#fff" darkColor="#fff" numberOfLines={3} style={styles.heroSynopsis}>
+            <ThemedText lightColor="#fff" darkColor="#fff" numberOfLines={2} style={styles.heroSynopsis}>
               {synopsis}
             </ThemedText>
           ) : null}
@@ -432,7 +473,7 @@ function HeroSlide({
               onPress={onSearch}
               style={({ pressed }) => [styles.searchBtn, pressed && styles.btnPressed]}>
               <ThemedText lightColor="#fff" darkColor="#fff" style={styles.searchBtnText}>
-                Search
+                Sources
               </ThemedText>
             </Pressable>
             <Pressable
@@ -457,7 +498,7 @@ function PosterRow({
   now,
   onSeeAll,
 }: {
-  policy: HomeRowPolicy;
+  policy: {title: string};
   items: AnimeDetail[];
   now: number;
   onSeeAll?: () => void;
@@ -471,14 +512,11 @@ function PosterRow({
           <ThemedText style={styles.seeAll}>See all</ThemedText>
         </Pressable>}
       </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.rowScroll}>
-        {items.map((item) => (
-          <PosterCard key={item.aid} item={item} now={now} onPress={() => openDetails(item)} />
-        ))}
-      </ScrollView>
+      <FlatList horizontal data={items} initialNumToRender={4} windowSize={5}
+        maxToRenderPerBatch={5} showsHorizontalScrollIndicator={false}
+        keyExtractor={item => String(item.aid)} contentContainerStyle={styles.rowScroll}
+        renderItem={({item}) => <PosterCard item={item} now={now} onPress={() => openDetails(item)} />}
+      />
     </View>
   );
 }
@@ -615,6 +653,12 @@ function posterMeta(item: AnimeDetail): string {
 }
 
 const styles = StyleSheet.create({
+  views: { paddingHorizontal: 16, gap: 6, paddingVertical: 8 },
+  viewButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 22, backgroundColor: '#242336' },
+  selectedView: { backgroundColor: '#ded5ff' },
+  viewText: { fontWeight: '700', fontSize: 14, color: '#d6d4e4' },
+  selectedText: { color: '#211342' },
+  credits: { color: '#aaa5bc', fontSize: 12, textAlign: 'center', marginTop: 24 },
   setup: { flexDirection: 'row', alignItems: 'center', gap: 16, marginHorizontal: 16, marginBottom: 16, padding: 16, backgroundColor: '#211c38', borderRadius: 18, borderWidth: 1, borderColor: '#514376' },
   setupTitle: { fontSize: 16, fontWeight: '700', color: '#f2eeff' },
   setupText: { fontSize: 13, lineHeight: 18, color: '#cec5e4', marginTop: 4 },
@@ -666,7 +710,7 @@ const styles = StyleSheet.create({
   heroPage: { paddingTop: 12 },
   heroCard: {
     marginHorizontal: 16,
-    height: 430,
+    minHeight: 350,
     borderRadius: 22,
     overflow: 'hidden',
     backgroundColor: '#141416',
@@ -677,7 +721,8 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     paddingHorizontal: 16,
     paddingBottom: 16,
-    gap: 8,
+    paddingTop: 106,
+    gap: 6,
   },
   airingChip: {
     alignSelf: 'flex-start',
@@ -701,7 +746,7 @@ const styles = StyleSheet.create({
   heroActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
   searchBtn: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 48,
     borderRadius: 12,
     backgroundColor: Brand.primary,
     alignItems: 'center',
@@ -710,7 +755,7 @@ const styles = StyleSheet.create({
   searchBtnText: { fontSize: 15, fontWeight: '800' },
   detailsBtn: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 48,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.72)',
@@ -741,7 +786,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  rowTitle: { fontSize: 18, fontWeight: '800' },
+  rowTitle: { flexShrink: 1, fontSize: 18, fontWeight: '800' },
   seeAll: { color: Brand.primaryLight, fontSize: 13, fontWeight: '700' },
   rowScroll: { flexDirection: 'row', paddingLeft: 16, paddingRight: 6 },
   poster: { width: 132, marginRight: 10 },

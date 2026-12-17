@@ -153,7 +153,7 @@ export default function SettingsScreen() {
   );
 
   return (
-    <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12 }]}>
+    <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12 }]}>
       <View style={styles.appHeader}>
         <ThemedText style={styles.appTitle}>Settings</ThemedText>
       </View>
@@ -178,7 +178,7 @@ export default function SettingsScreen() {
 
       <ThemedView style={styles.section}>
         {sources.length === 0 ? (
-          <ThemedText style={styles.empty}>Search for a title on your site, then paste the results link below. The app replaces the title for each search.</ThemedText>
+          null
         ) : (
           sources.map((s) => (
             <ThemedView key={s.name} style={styles.sourceRow}>
@@ -188,7 +188,7 @@ export default function SettingsScreen() {
                   {s.searchUrlTemplate}
                 </ThemedText>
               </ThemedView>
-              <Pressable onPress={() => { setEditing(s.name); setName(s.name); setTmpl(s.searchUrlTemplate); }} style={styles.deleteBtn}>
+              <Pressable onPress={() => { setEditing(s.name); setName(s.name); setTmpl(s.searchUrlTemplate); }} style={styles.editBtn}>
                 <ThemedText style={styles.aboutLinkText}>Edit</ThemedText>
               </Pressable>
               <Pressable onPress={() => onDelete(s.name)} style={styles.deleteBtn}>
@@ -202,7 +202,7 @@ export default function SettingsScreen() {
       <ThemedView style={styles.section}>
         <ThemedText type="defaultSemiBold">{editing === null ? "Add a source" : "Edit source"}</ThemedText>
         <TextInput
-          placeholder="Name (e.g. AniList)"
+          accessibilityLabel="Source name" placeholder="Source name"
           placeholderTextColor={mutedColor}
           value={name}
           onChangeText={setName}
@@ -214,7 +214,7 @@ export default function SettingsScreen() {
           autoCorrect={false}
         />
         <TextInput
-          placeholder="https://example.com/search?q="
+          accessibilityLabel="Search URL" placeholder="https://example.com/search?q="
           placeholderTextColor={mutedColor}
           value={tmpl}
           onChangeText={setTmpl}
@@ -399,13 +399,15 @@ const styles = StyleSheet.create({
   },
   sourceText: { flex: 1, gap: 2 },
   url: { fontSize: 12, opacity: 0.6 },
+  editBtn: { minHeight: 48, justifyContent: "center", paddingHorizontal: 8 },
   deleteBtn: {
+    minHeight: 48, justifyContent: "center",
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 6,
     backgroundColor: 'rgba(220,80,80,0.15)',
   },
-  deleteText: { color: '#c44', fontWeight: '600', fontSize: 13 },
+  deleteText: { color: '#ff9999', fontWeight: '600', fontSize: 13 },
   input: {
     borderWidth: 1,
     borderRadius: 10,

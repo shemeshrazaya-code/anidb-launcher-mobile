@@ -135,7 +135,7 @@ export default function AnimeDetailScreen() {
           <Image source={{ uri: anime.pictureUrl }} style={styles.poster} contentFit="cover" />
         )}
         <View style={styles.headerText}>
-          <ThemedText type="title" numberOfLines={3}>
+          <ThemedText type="title" style={{fontSize: 23, lineHeight: 28}}>
             {anime.title}
           </ThemedText>
           <ThemedText style={styles.meta}>
@@ -157,7 +157,7 @@ export default function AnimeDetailScreen() {
               type="defaultSemiBold"
               lightColor={isFavorite ? '#fff' : undefined}
               darkColor={isFavorite ? '#fff' : undefined}>
-              {isFavorite ? '★ Favorited' : '☆ Add to favorites'}
+              {isFavorite ? '★ Saved' : '☆ Favorite'}
             </ThemedText>
           </Pressable>
         </View>
@@ -177,7 +177,7 @@ export default function AnimeDetailScreen() {
         <ThemedText type="subtitle">Search your sources</ThemedText>
         {sources.length > 0 && !!anime.altTitles?.length && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 8}}>
-            {[anime.title, ...anime.altTitles.slice(0, 6)].map(t => (
+            {Array.from(new Set([anime.title, ...anime.altTitles.slice(0, 6)])).map(t => (
               <Pressable accessibilityRole="button" key={t} onPress={() => setQuery(t)}
                 style={[styles.chip, (query || anime.title) === t && styles.favBtnActive]}>
                 <ThemedText style={{fontSize: 13}}>{t}</ThemedText>
@@ -194,19 +194,27 @@ export default function AnimeDetailScreen() {
         ) : (
           sources.map((s) => (
             <Pressable
+              accessibilityRole="button" accessibilityLabel={`Search ${s.name} for ${query || anime.title}`}
               key={s.name}
               onPress={() => onLaunch(s)}
               style={({ pressed }) => [styles.sourceBtn, pressed && styles.sourceBtnPressed]}>
+              <View style={{flex: 1}}>
               <ThemedText type="defaultSemiBold">{s.name}</ThemedText>
               <ThemedText style={styles.sourceUrl} numberOfLines={1}>
                 {new URL(s.searchUrlTemplate).hostname}
               </ThemedText>
+              </View>
+              <ThemedText style={{fontSize: 22, color: Brand.primaryLight}}>›</ThemedText>
             </Pressable>
           ))
         )}
       </ThemedView>
       <View style={styles.tracker}>
         <ThemedText type="defaultSemiBold">Episodes watched</ThemedText>
+        {!!anime.episodeCount && <View style={{height: 5, backgroundColor: '#38354a', borderRadius: 3}}>
+          <View style={{height: 5, borderRadius: 3, backgroundColor: Brand.primaryLight,
+            width: `${Math.min(100, 100 * (watched ?? 0) / anime.episodeCount)}%`}} />
+        </View>}
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
           {[-1, 1].map(delta => {
             const n = (watched ?? 0) + delta;
@@ -269,7 +277,7 @@ const styles = StyleSheet.create({
   genreText: { fontSize: 12, opacity: 0.85 },
   description: { lineHeight: 20, opacity: 0.9 },
   searchSection: { gap: 8 },
-  sourceBtn: { padding: 12, borderRadius: 8, backgroundColor: 'rgba(127,127,127,0.12)', gap: 4 },
+  sourceBtn: { flexDirection: 'row', alignItems: 'center', padding: 14, borderRadius: 14, backgroundColor: 'rgba(127,127,127,0.12)', gap: 4 },
   sourceBtnPressed: { opacity: 0.6 },
   sourceUrl: { fontSize: 12, opacity: 0.6 },
   emptyHint: { padding: 16, borderRadius: 8, backgroundColor: 'rgba(127,127,127,0.1)', alignItems: 'center' },

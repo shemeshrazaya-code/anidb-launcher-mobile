@@ -325,7 +325,8 @@ export default function BrowseScreen() {
       />
       <ThemedView style={styles.searchBar}>
         <TextInput
-          placeholder="Search AniList…"
+          placeholder="Search anime…"
+          accessibilityLabel="Search anime" returnKeyType="search"
           placeholderTextColor={mutedColor}
           value={filter}
           onChangeText={setFilter}
@@ -335,11 +336,13 @@ export default function BrowseScreen() {
           ]}
           autoCapitalize="none"
           autoCorrect={false}
-          clearButtonMode="while-editing"
+
         />
         <Pressable
-          onPress={onRefresh}
-          disabled={refreshing || (progress != null)}
+          accessibilityRole="button"
+          accessibilityLabel={filter ? 'Clear search' : 'Refresh catalog'}
+          onPress={filter ? () => setFilter('') : onRefresh}
+          disabled={!filter && (refreshing || progress != null)}
           style={({ pressed }) => [
             styles.refreshBtn,
             { backgroundColor: surfaceColor, borderColor },
@@ -351,7 +354,7 @@ export default function BrowseScreen() {
               styles.refreshBtnText,
               (refreshing || progress != null) && styles.refreshBtnTextActive,
             ]}>
-            ↻
+            {filter ? "×" : "↻"}
           </ThemedText>
         </Pressable>
       </ThemedView>
@@ -466,7 +469,7 @@ export default function BrowseScreen() {
         </Pressable>
       ) : null}
       {hasSources === false && !inSearchMode ? <SourceSetupPrompt /> : null}
-      <FlatList
+      <FlatList keyboardDismissMode="on-drag"
         data={visible}
         keyExtractor={(item) => String(item.aid)}
         contentContainerStyle={styles.listContent}
@@ -702,8 +705,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   refreshBtn: {
-    width: 40,
-    height: 40,
+    width: 48,
+    height: 48,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
