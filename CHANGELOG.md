@@ -1,6 +1,6 @@
 # Changelog
 
-## Multi-catalog preview
+## v0.8.0 — Entertainment Hub (unreleased)
 - Switch between Anime, Movies, TV Shows and opt-in Hentai on Home, Browse and Favorites.
 - Search Cinemeta, browse comedy and animation, track watched movies and assign sources to Anime, Movies & TV, or all catalogs. Existing sources stay on Anime.
 

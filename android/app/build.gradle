@@ -93,8 +93,8 @@ android {
         applicationId 'com.anonymous.anidblaunchermobile.preview'
         minSdkVersion Math.max(rootProject.ext.minSdkVersion as int, 26)
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 10
-        versionName "0.7.0"
+        versionCode 11
+        versionName "0.8.0"
 
         // GeckoView's AAR contains every ABI. Filter at package time so a
         // release APK cannot pick up x86/x86_64/armeabi-v7a libxul.
