@@ -24,7 +24,7 @@ import { useAppSettings } from '@/src/services/app-settings';
 import {
   ADULT_HOME_ROW_POLICIES,
   HOME_HERO_COUNT,
-  HOME_ROW_POLICIES,
+  DISCOVERY_POLICIES,
   HomeCache,
   HomeRowPolicy,
   formatAiringCountdown,
@@ -100,7 +100,8 @@ export default function HomeScreen() {
       });
       if (token !== seq.current || signal.cancelled) return;
       setFeed(result.feed);
-      setError(result.errors.length > 0 ? 'Some rows could not refresh.' : null);
+      const failed = new Set(result.errors.map(e => e.startsWith('kitsu-') ? 'Kitsu' : e.startsWith('mal-') ? 'MyAnimeList' : 'AniList'));
+      setError(failed.size ? [...failed].join(', ') + ' could not refresh. Saved results are kept.' : null);
     } catch (e) {
       if (token !== seq.current) return;
       const msg = e instanceof Error ? e.message : String(e);
@@ -116,6 +117,7 @@ export default function HomeScreen() {
 
   useEffect(() => {
     void run(false);
+    const refreshTimer = setInterval(() => { if (AppState.currentState === 'active') void run(false); }, 15 * 60_000);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void run(false);
     });
@@ -123,11 +125,12 @@ export default function HomeScreen() {
       seq.current += 1;
       if (signalRef.current) signalRef.current.cancelled = true;
       busy.current = false;
+      clearInterval(refreshTimer);
       sub.remove();
     };
   }, [run]);
 
-  const policies = mode === 'adult' ? ADULT_HOME_ROW_POLICIES : HOME_ROW_POLICIES;
+  const policies = mode === 'adult' ? ADULT_HOME_ROW_POLICIES : DISCOVERY_POLICIES;
   const heroItems = visibleItems(feed, mode === 'adult' ? 'adult-trending' : 'trending', mode).slice(
     0,
     HOME_HERO_COUNT,
@@ -217,6 +220,9 @@ export default function HomeScreen() {
             </ScrollView>
           </View>
         )}
+        <ThemedText style={{marginHorizontal: 16, marginBottom: 12, opacity: 0.65, fontSize: 12}}>
+          Catalog: AniList · Kitsu · MyAnimeList (via Jikan)
+        </ThemedText>
         {loading && !feed ? (
           <HomeSkeleton width={width} />
         ) : visibleCount === 0 ? (
@@ -271,7 +277,7 @@ export default function HomeScreen() {
                 policy={policy}
                 items={visibleItems(feed, policy.id, mode)}
                 now={now}
-                onSeeAll={() => openCategory(policy.seeAllCategory)}
+                onSeeAll={policy.seeAllCategory ? () => openCategory(policy.seeAllCategory!) : undefined}
               />
             ))}
           </>
@@ -286,7 +292,8 @@ function visibleItems(
   rowId: string,
   mode: DiscoverMode,
 ): AnimeDetail[] {
-  const items = feed?.rows[rowId]?.items ?? [];
+  const all = feed?.rows[rowId]?.items ?? [];
+  const items = rowId === 'next-episodes' ? all.filter(a => (a.nextAiringAt ?? 0) * 1000 > Date.now()) : all;
   return mode === 'adult' ? onlyAdult(items) : excludeAdult(items, false);
 }
 
@@ -453,16 +460,16 @@ function PosterRow({
   policy: HomeRowPolicy;
   items: AnimeDetail[];
   now: number;
-  onSeeAll: () => void;
+  onSeeAll?: () => void;
 }) {
   if (items.length === 0) return null;
   return (
     <View style={styles.row}>
       <View style={styles.rowHeader}>
         <ThemedText style={styles.rowTitle}>{policy.title}</ThemedText>
-        <Pressable accessibilityRole="button" onPress={onSeeAll} hitSlop={8}>
+        {onSeeAll && <Pressable accessibilityRole="button" onPress={onSeeAll} hitSlop={8}>
           <ThemedText style={styles.seeAll}>See all</ThemedText>
-        </Pressable>
+        </Pressable>}
       </View>
       <ScrollView
         horizontal
@@ -517,6 +524,9 @@ function PosterCard({
       <ThemedText numberOfLines={2} style={styles.posterTitle}>
         {item.title}
       </ThemedText>
+      {item.catalogProvider && item.catalogProvider !== 'AniList' && (
+        <ThemedText numberOfLines={1} style={styles.posterMeta}>{item.catalogProvider}</ThemedText>
+      )}
       {meta ? (
         <ThemedText numberOfLines={2} style={styles.posterMeta}>
           {meta}
@@ -589,12 +599,13 @@ function shortSynopsis(text: string): string {
 function airingLabel(item: AnimeDetail, now: number): string | null {
   if (item.nextEpisode == null || item.nextAiringAt == null) return null;
   const countdown = formatAiringCountdown(item.nextAiringAt, now);
-  if (!countdown) return null;
+  if (!countdown || item.nextAiringAt * 1000 < now) return null;
   return `Ep ${item.nextEpisode} · ${countdown}`;
 }
 
 function posterMeta(item: AnimeDetail): string {
   return [
+    item.startDate && item.startDate.length === 10 ? item.startDate : null,
     formatLabel(item.type),
     item.episodeCount != null ? `${item.episodeCount} ep` : null,
     item.duration ? `${item.duration}m` : null,

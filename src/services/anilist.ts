@@ -3,15 +3,17 @@ import { AnimeDetail } from '@/src/types/anime';
 import { anilistIsAdultVariable } from './adult-filter';
 import { readCacheJson, writeCacheJson } from './cache-storage';
 import { fuzzyDateOffset } from './fuzzy-date';
+import { getExternalDetail } from './catalog-providers';
 
 const API_URL = 'https://graphql.anilist.co';
-const RATE_LIMIT_DELAY_MS = 1200;
+const RATE_LIMIT_DELAY_MS = 2100;
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
 const MEDIA_FIELDS = `
   id
+  idMal
   title { romaji english native userPreferred }
   synonyms
   description(asHtml: false)
@@ -224,6 +226,7 @@ export function getCategoryDef(id: CategoryId): CategoryDef | undefined {
 
 interface AniListMedia {
   id: number;
+  idMal?: number | null;
   title: { romaji?: string; english?: string; native?: string; userPreferred?: string };
   synonyms?: string[];
   description?: string;
@@ -332,6 +335,8 @@ function mediaToDetail(m: AniListMedia): AnimeDetail {
 
   return {
     aid: m.id,
+    malId: m.idMal ?? null,
+    catalogProvider: 'AniList',
     title: primary,
     description: stripHtml(m.description),
     rating,
@@ -352,12 +357,15 @@ function mediaToDetail(m: AniListMedia): AnimeDetail {
 }
 
 let lastCallAt = 0;
-async function rateLimit(): Promise<void> {
-  const elapsed = Date.now() - lastCallAt;
-  if (elapsed < RATE_LIMIT_DELAY_MS) {
-    await new Promise((r) => setTimeout(r, RATE_LIMIT_DELAY_MS - elapsed));
-  }
-  lastCallAt = Date.now();
+let rateQueue = Promise.resolve();
+function rateLimit(): Promise<void> {
+  const next = rateQueue.then(async () => {
+    const elapsed = Date.now() - lastCallAt;
+    if (elapsed < RATE_LIMIT_DELAY_MS) await new Promise(r => setTimeout(r, RATE_LIMIT_DELAY_MS - elapsed));
+    lastCallAt = Date.now();
+  });
+  rateQueue = next.catch(() => {});
+  return next;
 }
 
 const MAX_RATE_LIMIT_RETRIES = 5;
@@ -522,6 +530,9 @@ export async function getCachedAnyCategory(aid: number): Promise<AnimeDetail | n
 
 /** Fetch a single title from AniList by id — fallback for items not in any cache. */
 export async function getAnimeById(aid: number): Promise<AnimeDetail | null> {
+  if (aid < 0) {
+    return getExternalDetail(aid);
+  }
   const data = await postGraphql<{ Media: AniListMedia | null }>(DETAIL_QUERY, { id: aid });
   return data.Media ? mediaToDetail(data.Media) : null;
 }
@@ -551,4 +562,23 @@ export async function searchAnime(
     isAdult: anilistIsAdultVariable(opts.includeAdult === true),
   });
   return data.Page.media.map(mediaToDetail);
+}
+
+export async function fetchUpcomingEpisodes(now = Date.now()): Promise<AnimeDetail[]> {
+  const query = `query($from: Int, $to: Int) {
+    Page(perPage: 50) {
+      airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {
+        airingAt episode media { ${MEDIA_FIELDS} }
+      }
+    }
+  }`;
+  const from = Math.floor(now / 1000);
+  const data = await postGraphql<{Page: {airingSchedules: {airingAt: number; episode: number; media: AniListMedia | null}[]}}>(
+    query, {from, to: from + 7 * 86400});
+  const seen = new Set<number>();
+  return data.Page.airingSchedules
+    .filter(s => !!s.media && s.media.isAdult === false && s.airingAt > from)
+    .sort((a,b) => a.airingAt - b.airingAt)
+    .filter(s => !seen.has(s.media!.id) && !!seen.add(s.media!.id))
+    .map(s => ({...mediaToDetail(s.media!), nextAiringAt: s.airingAt, nextEpisode: s.episode}));
 }

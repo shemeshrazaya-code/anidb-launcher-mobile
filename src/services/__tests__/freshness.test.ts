@@ -131,3 +131,10 @@ describe('airing countdown', () => {
     expect(formatAiringCountdown(Number.NaN, NOW)).toBeNull();
   });
 });
+
+it('limits premiere discovery to the next month', () => {
+  expect(buildHomeRowVariables('premieres', NOW)).toMatchObject({
+    sort: ['START_DATE'], status: 'NOT_YET_RELEASED', isAdult: false,
+    startDateGreater: 20261213, startDateLesser: 20270114,
+  });
+});

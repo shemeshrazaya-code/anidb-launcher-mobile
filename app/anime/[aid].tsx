@@ -117,7 +117,7 @@ export default function AnimeDetailScreen() {
           <>
             <ThemedText type="subtitle">Anime not found</ThemedText>
             <ThemedText style={styles.note}>
-              Not in the local cache and AniList didn&apos;t return it. Check your connection and
+              Not in the local cache and the catalog provider didn&apos;t return it. Check your connection and
               try again.
             </ThemedText>
           </>
@@ -139,7 +139,7 @@ export default function AnimeDetailScreen() {
             {anime.title}
           </ThemedText>
           <ThemedText style={styles.meta}>
-            {[anime.season, anime.type, anime.episodeCount ? `${anime.episodeCount} ep` : null]
+            {[anime.catalogProvider ?? 'AniList', anime.startDate, anime.season, anime.type, anime.episodeCount ? `${anime.episodeCount} ep` : null]
               .filter(Boolean)
               .join(' · ')}
           </ThemedText>

@@ -1,5 +1,8 @@
 export interface AnimeDetail {
   aid: number;
+  catalogProvider?: 'AniList' | 'Kitsu' | 'MyAnimeList';
+  catalogId?: number;
+  malId?: number | null;
   title: string;
   description: string;
   rating: number | null;

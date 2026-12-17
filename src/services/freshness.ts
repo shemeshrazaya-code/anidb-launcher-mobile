@@ -14,7 +14,8 @@ export const HOME_HERO_COUNT = 8;
 export interface HomeRowPolicy {
   id: string;
   title: string;
-  seeAllCategory: string;
+  seeAllCategory?: string;
+  provider?: 'Kitsu' | 'MyAnimeList' | 'schedule';
   maxAgeMs: number;
   adult: boolean;
 }
@@ -56,6 +57,18 @@ export const HOME_ROW_POLICIES: HomeRowPolicy[] = [
     adult: false,
   },
 ];
+
+/** Supplemental rows are independently cached and visibly attributed. */
+export const DISCOVERY_ROW_POLICIES: HomeRowPolicy[] = [
+  {id: 'next-episodes', title: 'Next episodes', provider: 'schedule', maxAgeMs: HOUR_MS, adult: false},
+  {id: 'premieres', title: 'Premiering soon', maxAgeMs: FAST_ROW_MAX_AGE_MS, adult: false},
+  {id: 'kitsu-upcoming', title: 'Upcoming · Kitsu', provider: 'Kitsu', maxAgeMs: FAST_ROW_MAX_AGE_MS, adult: false},
+  {id: 'kitsu-current', title: 'Recent premieres · Kitsu', provider: 'Kitsu', maxAgeMs: FAST_ROW_MAX_AGE_MS, adult: false},
+  {id: 'mal-upcoming', title: 'Upcoming · MyAnimeList', provider: 'MyAnimeList', maxAgeMs: FAST_ROW_MAX_AGE_MS, adult: false},
+  {id: 'mal-current', title: 'This season · MyAnimeList', provider: 'MyAnimeList', maxAgeMs: FAST_ROW_MAX_AGE_MS, adult: false},
+];
+export const DISCOVERY_POLICIES = [HOME_ROW_POLICIES[0], ...DISCOVERY_ROW_POLICIES.slice(0,2),
+  ...HOME_ROW_POLICIES.slice(1,4), ...DISCOVERY_ROW_POLICIES.slice(2), HOME_ROW_POLICIES[4]];
 
 export const ADULT_HOME_ROW_POLICIES: HomeRowPolicy[] = [
   {
@@ -127,6 +140,9 @@ export function buildHomeRowVariables(
         startDateLesser: fuzzyDateOffset(1, nowMs),
         isAdult: false,
       };
+    case 'premieres':
+      return { sort: ['START_DATE'], status: 'NOT_YET_RELEASED', startDateGreater: fuzzyDateOffset(-1, nowMs),
+        startDateLesser: fuzzyDateOffset(31, nowMs), isAdult: false };
     case 'upcoming':
       return { sort: ['POPULARITY_DESC'], status: 'NOT_YET_RELEASED', isAdult: false };
     case 'popular':

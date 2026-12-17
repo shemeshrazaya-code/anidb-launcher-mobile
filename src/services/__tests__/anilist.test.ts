@@ -1,6 +1,6 @@
 import { AnimeDetail } from '@/src/types/anime';
 
-import { getCategory, searchAnime } from '../anilist';
+import { getCategory, searchAnime, fetchUpcomingEpisodes } from '../anilist';
 
 jest.mock('../cache-storage', () => {
   const store = new Map<string, unknown>();
@@ -225,4 +225,17 @@ describe('429 handling', () => {
     expect(results.map((a) => a.aid)).toEqual([7]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+});
+
+it('sorts future episodes, removes duplicates and excludes adult entries', async () => {
+  const from = Date.now();
+  const future = Math.floor(from / 1000) + 60;
+  const media = (id: number, adult = false) => ({id, title: {romaji: 'Anime ' + id}, isAdult: adult});
+  fetchMock.mockResolvedValueOnce({ok:true,status:200,json:async()=>({data:{Page:{airingSchedules:[
+    {airingAt:future+60,episode:3,media:media(1)},
+    {airingAt:future,episode:2,media:media(1)},
+    {airingAt:future+1,episode:1,media:media(2,true)},
+    {airingAt:future-100,episode:1,media:media(3)},
+  ]}}})});
+  expect(await settle(fetchUpcomingEpisodes(from))).toMatchObject([{aid:1,nextEpisode:2,nextAiringAt:future}]);
 });

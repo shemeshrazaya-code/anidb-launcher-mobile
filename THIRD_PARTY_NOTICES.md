@@ -11,3 +11,6 @@ The Android APK bundles uBlock Origin as a GeckoView built-in extension for the 
 - SPDX: GPL-3.0-only
 
 This repository's app code remains under its existing license. The bundled uBlock Origin extension remains under GPL-3.0-only.
+
+## Catalog metadata
+AniList provides the primary catalog and broadcast schedule. Kitsu provides supplemental recent and upcoming titles. MyAnimeList seasonal data comes through the unofficial Jikan API when available. These catalog providers do not supply playback URLs or video. Metadata and cover imagery remain attributable to their respective providers.

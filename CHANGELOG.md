@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.0 Preview
+- Chronological upcoming episode shelf and dated premieres in the next 30 days.
+- Supplemental Kitsu and optional MyAnimeList (Jikan) seasonal rows with independent caching and provider labels.
+- Explicit source mappings keep AniList identities when available; unmapped titles use provider-specific IDs.
+
 ## v0.5.0 — 2026-12-14
 
 ### Added
