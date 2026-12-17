@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.7.0 Preview
+- Fixed custom search URL parsing on Android, including blank query fields, literal templates, and editing saved sources.
 - Chronological upcoming episode shelf and dated premieres in the next 30 days.
 - Supplemental Kitsu and optional MyAnimeList (Jikan) seasonal rows with independent caching and provider labels.
 - Explicit source mappings keep AniList identities when available; unmapped titles use provider-specific IDs.

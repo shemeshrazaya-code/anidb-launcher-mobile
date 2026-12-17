@@ -40,3 +40,17 @@ export async function removeSource(name: string): Promise<Source[]> {
   await saveSources(next);
   return next;
 }
+
+export async function updateSource(originalName: string, source: Source): Promise<Source[]> {
+  validateSource(source);
+  const sources = await loadSources();
+  if (!sources.some((s) => s.name === originalName)) {
+    throw new SourceError(`no source named ${originalName}`);
+  }
+  if (sources.some((s) => s.name !== originalName && s.name === source.name)) {
+    throw new SourceError(`source name already exists: ${source.name}`);
+  }
+  const next = sources.map((s) => s.name === originalName ? source : s);
+  await saveSources(next);
+  return next;
+}

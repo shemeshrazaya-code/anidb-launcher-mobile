@@ -23,7 +23,7 @@ import { useThemeColor } from '@/hooks/use-theme-color';
 import { launch } from '@/src/services/launcher';
 import { useAppSettings } from '@/src/services/app-settings';
 import { BACKGROUND_PRESETS, useAppBackground } from '@/src/services/background';
-import { addSource, loadSources, removeSource, saveSources } from '@/src/services/sources';
+import { addSource, loadSources, removeSource, saveSources, updateSource } from '@/src/services/sources';
 import { mergeSources, serializeSources } from '@/src/services/sources-share';
 import { normalizeSourceUrlTemplate, previewSourceUrl, Source } from '@/src/types/source';
 
@@ -42,6 +42,7 @@ export default function SettingsScreen() {
   const [sources, setSources] = useState<Source[]>([]);
   const [name, setName] = useState('');
   const [tmpl, setTmpl] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
 
   const templatePreview = useMemo(() => {
@@ -122,7 +123,9 @@ export default function SettingsScreen() {
     try {
       const template = normalizeSourceUrlTemplate(tmpl);
       const candidate: Source = { name: name.trim(), searchUrlTemplate: template };
-      await addSource(candidate);
+      if (editing !== null) await updateSource(editing, candidate);
+      else await addSource(candidate);
+      setEditing(null);
       setName('');
       setTmpl('');
       await refresh();
@@ -130,7 +133,7 @@ export default function SettingsScreen() {
       const msg = e instanceof Error ? e.message : String(e);
       Alert.alert('Invalid source', msg);
     }
-  }, [name, tmpl, refresh]);
+  }, [name, tmpl, editing, refresh]);
 
   const onDelete = useCallback(
     (sourceName: string) => {
@@ -157,7 +160,7 @@ export default function SettingsScreen() {
       <ThemedView style={styles.section}>
         <ThemedText type="subtitle">Search sources</ThemedText>
         <ThemedText style={styles.help}>
-          Paste a search results URL. Anime DB will turn the search term into {'{query}'}.
+          Paste a search URL ending in q=, a full example URL, or use {'{query}'} exactly where the title belongs.
         </ThemedText>
         <View style={styles.shareRow}>
           <Pressable
@@ -181,10 +184,13 @@ export default function SettingsScreen() {
             <ThemedView key={s.name} style={styles.sourceRow}>
               <ThemedView style={styles.sourceText}>
                 <ThemedText type="defaultSemiBold">{s.name}</ThemedText>
-                <ThemedText style={styles.url} numberOfLines={1}>
+                <ThemedText style={styles.url} selectable>
                   {s.searchUrlTemplate}
                 </ThemedText>
               </ThemedView>
+              <Pressable onPress={() => { setEditing(s.name); setName(s.name); setTmpl(s.searchUrlTemplate); }} style={styles.deleteBtn}>
+                <ThemedText style={styles.aboutLinkText}>Edit</ThemedText>
+              </Pressable>
               <Pressable onPress={() => onDelete(s.name)} style={styles.deleteBtn}>
                 <ThemedText style={styles.deleteText}>Delete</ThemedText>
               </Pressable>
@@ -194,7 +200,7 @@ export default function SettingsScreen() {
       </ThemedView>
 
       <ThemedView style={styles.section}>
-        <ThemedText type="defaultSemiBold">Add a source</ThemedText>
+        <ThemedText type="defaultSemiBold">{editing === null ? "Add a source" : "Edit source"}</ThemedText>
         <TextInput
           placeholder="Name (e.g. AniList)"
           placeholderTextColor={mutedColor}
@@ -208,7 +214,7 @@ export default function SettingsScreen() {
           autoCorrect={false}
         />
         <TextInput
-          placeholder="https://example.com/search?q=naruto"
+          placeholder="https://example.com/search?q="
           placeholderTextColor={mutedColor}
           value={tmpl}
           onChangeText={setTmpl}
@@ -231,7 +237,7 @@ export default function SettingsScreen() {
             ) : (
               <>
                 <ThemedText style={styles.previewLabel}>Preview</ThemedText>
-                <ThemedText style={styles.previewUrl} numberOfLines={2}>
+                <ThemedText style={styles.previewUrl} selectable>
                   {templatePreview.previewUrl}
                 </ThemedText>
                 <Pressable accessibilityRole="button" style={{paddingVertical: 12}}
@@ -249,8 +255,9 @@ export default function SettingsScreen() {
           </View>
         ) : null}
         <Pressable onPress={onAdd} style={({ pressed }) => [styles.addBtn, pressed && styles.addBtnPressed]}>
-          <ThemedText type="defaultSemiBold" lightColor="#fff" darkColor="#fff">Add source</ThemedText>
+          <ThemedText type="defaultSemiBold" lightColor="#fff" darkColor="#fff">{editing === null ? "Add source" : "Save changes"}</ThemedText>
         </Pressable>
+        {editing !== null && <Pressable onPress={() => { setEditing(null); setName(""); setTmpl(""); }}><ThemedText style={styles.aboutLinkText}>Cancel edit</ThemedText></Pressable>}
       </ThemedView>
 
       <ThemedView style={styles.section}>

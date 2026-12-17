@@ -9,6 +9,7 @@ const SEARCH_PARAM_NAMES = new Set([
   'term',
   'text',
   's',
+  'name',
 ]);
 
 export interface Source {
@@ -30,49 +31,46 @@ function withHttpScheme(input: string): string {
   return `https://${trimmed}`;
 }
 
-function decodePlaceholder(url: URL): string {
-  return url.toString().replace(/%7Bquery%7D/gi, QUERY_PLACEHOLDER);
-}
-
+// React Native's URL implementation appends mutated searchParams to the original
+// URL and has no working pathname setter. Work on the raw string instead.
 function inferTemplateFromUrl(input: string): string {
-  let url: URL;
-  try {
-    url = new URL(withHttpScheme(input));
-  } catch {
-    throw new SourceError('paste a search results URL or a template containing {query}');
-  }
+  const raw = withHttpScheme(input);
+  const parts = /^(https?:\/\/[^/?#]+)([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(raw);
+  if (!parts) throw new SourceError('Use an http or https search URL.');
+  const [, authority, path, search = '', hash = ''] = parts;
 
-  const params = Array.from(url.searchParams.entries());
-  const preferred = params.find(
-    ([name, value]) => SEARCH_PARAM_NAMES.has(name.toLowerCase()) && value.trim(),
-  );
-  const fallback = [...params].reverse().find(([, value]) => value.trim());
-  const queryParam = preferred ?? fallback;
-
-  if (queryParam) {
-    url.searchParams.set(queryParam[0], QUERY_PLACEHOLDER);
-    return decodePlaceholder(url);
-  }
-
-  const pathParts = url.pathname.split('/');
-  let lastPathPart = -1;
-  for (let i = pathParts.length - 1; i >= 0; i -= 1) {
-    if (pathParts[i].trim().length > 0) {
-      lastPathPart = i;
-      break;
+  if (search) {
+    const params = search.slice(1).split('&');
+    const entries = params.map((part, index) => {
+      const equals = part.indexOf('=');
+      const key = equals < 0 ? part : part.slice(0, equals);
+      let decodedKey = key;
+      try { decodedKey = decodeURIComponent(key); } catch { /* keep raw key */ }
+      return { index, key, decodedKey, value: equals < 0 ? '' : part.slice(equals + 1) };
+    });
+    // A known search parameter wins even when empty: /search?&q=
+    const chosen = entries.find((entry) => SEARCH_PARAM_NAMES.has(entry.decodedKey.toLowerCase()))
+      ?? [...entries].reverse().find((entry) => entry.value.trim());
+    if (chosen) {
+      params[chosen.index] = chosen.key + '=' + QUERY_PLACEHOLDER;
+      return authority + path + '?' + params.join('&') + hash;
     }
-  }
-  if (lastPathPart >= 0) {
-    pathParts[lastPathPart] = QUERY_PLACEHOLDER;
-    url.pathname = pathParts.join('/');
-    return decodePlaceholder(url);
+    throw new SourceError('Add {query} after the search parameter, e.g. /search?q={query}.');
   }
 
-  throw new SourceError('paste a search results URL with a search term in it');
+  // Only infer from a path with both a route and a title, never /search alone.
+  const segments = path.split('/');
+  const populated = segments.map((segment, index) => segment ? index : -1).filter(index => index >= 0);
+  if (populated.length >= 2) {
+    segments[populated[populated.length - 1]] = QUERY_PLACEHOLDER;
+    return authority + segments.join('/') + hash;
+  }
+
+  throw new SourceError('Paste a search results URL or add {query} where the title belongs.');
 }
 
 export function normalizeSourceUrlTemplate(input: string): string {
-  const trimmed = input.trim();
+  const trimmed = input.trim().replace(/%7bquery%7d/gi, QUERY_PLACEHOLDER);
   if (!trimmed) throw new SourceError('search URL must be non-empty');
 
   if (/[\\\u0000-\u001f]/.test(trimmed)) throw new SourceError('Remove backslashes and control characters from the URL.');

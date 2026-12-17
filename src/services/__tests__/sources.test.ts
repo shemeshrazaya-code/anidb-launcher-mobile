@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { Source } from '@/src/types/source';
-import { addSource, loadSources, removeSource, saveSources } from '../sources';
+import { addSource, loadSources, removeSource, saveSources, updateSource } from '../sources';
 
 beforeEach(async () => {
   await AsyncStorage.clear();
@@ -42,4 +42,13 @@ describe('sources storage', () => {
     await saveSources([a]);
     await expect(removeSource('zzz')).rejects.toThrow(/no source named/);
   });
+});
+
+it('allows fixing an existing source without deleting the list', async () => {
+  const a = { name: 'A', searchUrlTemplate: 'https://example.org/{query}' };
+  const b = { name: 'B', searchUrlTemplate: 'https://other.org/?q={query}' };
+  await saveSources([a, b]);
+  const fixed = { ...a, searchUrlTemplate: 'https://example.org/search?&q={query}' };
+  expect(await updateSource('A', fixed)).toEqual([fixed, b]);
+  expect(await loadSources()).toEqual([fixed, b]);
 });
