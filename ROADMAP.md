@@ -21,3 +21,6 @@
 The v0.8.0 source branch is ready for testing. Use the Android release build instructions in Preview.md. The original preview signing key is unavailable. Any replacement signing key will require either a fresh installation or a separate test application ID. Do not overwrite the existing signed v0.6.0 release with a differently signed APK. Back up source configuration before uninstalling.
 
 These next milestones are proposed work; they are not included in the current preview.
+
+## Side-by-side Android install
+Entertainment Hub uses **com.anonymous.anidblaunchermobile.hub** and its own signing certificate. It does not overwrite the old Anime DB preview. Share/export your old source list and import it via Settings. History and favorites remain in the old app.

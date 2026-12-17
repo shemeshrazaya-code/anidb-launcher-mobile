@@ -90,7 +90,7 @@ android {
 
     namespace 'com.anonymous.anidblaunchermobile'
     defaultConfig {
-        applicationId 'com.anonymous.anidblaunchermobile.preview'
+        applicationId 'com.anonymous.anidblaunchermobile.hub'
         minSdkVersion Math.max(rootProject.ext.minSdkVersion as int, 26)
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 11
