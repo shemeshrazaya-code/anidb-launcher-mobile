@@ -9,6 +9,7 @@ def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
  * By default you don't need to apply any configuration, just uncomment the lines you need.
  */
 react {
+    extraPackagerArgs = ["--max-workers", "2"]
     entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')", projectRoot, "android", "absolute"].execute(null, rootDir).text.trim())
     reactNativeDir = new File(["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
     hermesCommand = new File(["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile().getAbsolutePath() + "/sdks/hermesc/%OS-BIN%/hermesc"
@@ -89,11 +90,11 @@ android {
 
     namespace 'com.anonymous.anidblaunchermobile'
     defaultConfig {
-        applicationId 'com.anonymous.anidblaunchermobile'
+        applicationId 'com.anonymous.anidblaunchermobile.preview'
         minSdkVersion Math.max(rootProject.ext.minSdkVersion as int, 26)
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 8
-        versionName "0.5.0"
+        versionCode 9
+        versionName "0.6.0"
 
         // GeckoView's AAR contains every ABI. Filter at package time so a
         // release APK cannot pick up x86/x86_64/armeabi-v7a libxul.
@@ -104,6 +105,14 @@ android {
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
     signingConfigs {
+        if (System.getenv('PREVIEW_KEYSTORE')) {
+            preview {
+                storeFile file(System.getenv('PREVIEW_KEYSTORE'))
+                storePassword System.getenv('PREVIEW_PASSWORD')
+                keyAlias 'preview'
+                keyPassword System.getenv('PREVIEW_PASSWORD')
+            }
+        }
         debug {
             storeFile file('debug.keystore')
             storePassword 'android'
@@ -118,7 +127,7 @@ android {
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig System.getenv('PREVIEW_KEYSTORE') ? signingConfigs.preview : signingConfigs.debug
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
@@ -168,7 +177,7 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
-    implementation("org.mozilla.geckoview:geckoview:140.0.20250707120347")
+    implementation("org.mozilla.geckoview:geckoview:152.0.20260713164047")
 
     def isGifEnabled = (findProperty('expo.gif.enabled') ?: "") == "true";
     def isWebpEnabled = (findProperty('expo.webp.enabled') ?: "") == "true";

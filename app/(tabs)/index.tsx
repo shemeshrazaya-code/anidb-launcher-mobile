@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { getRecent, Recent, remember } from '@/src/services/recent';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -17,7 +18,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandWordmark } from '@/components/brand-wordmark';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { UpdateBanner } from '@/components/update-banner';
 import { Brand } from '@/constants/theme';
 import { excludeAdult, onlyAdult } from '@/src/services/adult-filter';
 import { useAppSettings } from '@/src/services/app-settings';
@@ -50,6 +50,19 @@ export default function HomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [heroIndex, setHeroIndex] = useState(0);
   const [now, setNow] = useState(() => Date.now());
+  const [recent, setRecent] = useState<Recent[]>([]);
+  const [needsSource, setNeedsSource] = useState(false);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const refresh = () => {
+      getRecent().then(rows => { if (active) setRecent(rows); });
+      loadSources().then(rows => { if (active) setNeedsSource(!rows.length); });
+    };
+    refresh();
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    return () => { active = false; sub.remove(); };
+  }, []));
+  const shelf = recent.filter(({item}) => mode === 'adult' ? showAdult && item.isAdult : !item.isAdult);
   const heroRef = useRef<ScrollView>(null);
   const seq = useRef(0);
   const signalRef = useRef<{ cancelled: boolean } | null>(null);
@@ -148,7 +161,6 @@ export default function HomeScreen() {
             colors={[Brand.primary]}
           />
         }>
-        <UpdateBanner />
         <View style={styles.header}>
           <BrandWordmark style={styles.wordmark} />
           <ThemedText style={styles.updated}>
@@ -178,6 +190,33 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
+        {needsSource && (
+          <Pressable accessibilityRole="button" onPress={() => router.push('/settings')}
+            style={({pressed}) => [styles.setup, {opacity: pressed ? 0.72 : 1}]}>
+            <View style={{flex: 1}}>
+              <ThemedText style={styles.setupTitle}>Add your first source</ThemedText>
+              <ThemedText style={styles.setupText}>Paste a search results link in Settings. You can browse without one.</ThemedText>
+            </View>
+            <ThemedText style={styles.setupArrow}>›</ThemedText>
+          </Pressable>
+        )}
+        {!!shelf.length && (
+          <View style={styles.row}>
+            <View style={styles.rowHeader}>
+              <ThemedText style={styles.rowTitle}>Recently opened</ThemedText>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowScroll}>
+              {shelf.map(({item, watched}) => (
+                <View key={item.aid}>
+                  <PosterCard item={item} now={now} onPress={() => openDetails(item)} />
+                  {watched > 0 && <ThemedText style={styles.progress}>
+                    {watched === item.episodeCount ? 'Completed' : 'Next · Ep ' + (watched + 1)}
+                  </ThemedText>}
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        )}
         {loading && !feed ? (
           <HomeSkeleton width={width} />
         ) : visibleCount === 0 ? (
@@ -279,7 +318,9 @@ async function searchTitle(item: AnimeDetail) {
       );
       return;
     }
+    if (sources.length > 1) return openDetails(item);
     await launch(sources[0], item.title);
+    await remember(item).catch(() => {});
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     Alert.alert('Could not open URL', msg);
@@ -563,6 +604,11 @@ function posterMeta(item: AnimeDetail): string {
 }
 
 const styles = StyleSheet.create({
+  setup: { flexDirection: 'row', alignItems: 'center', gap: 16, marginHorizontal: 16, marginBottom: 16, padding: 16, backgroundColor: '#211c38', borderRadius: 18, borderWidth: 1, borderColor: '#514376' },
+  setupTitle: { fontSize: 16, fontWeight: '700', color: '#f2eeff' },
+  setupText: { fontSize: 13, lineHeight: 18, color: '#cec5e4', marginTop: 4 },
+  setupArrow: { fontSize: 30, lineHeight: 36, color: '#bcabff' },
+  progress: { color: '#67e8f9', fontWeight: '600', fontSize: 12 },
   container: { flex: 1 },
   scroll: { paddingBottom: 28 },
   header: {

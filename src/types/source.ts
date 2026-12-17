@@ -75,6 +75,7 @@ export function normalizeSourceUrlTemplate(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) throw new SourceError('search URL must be non-empty');
 
+  if (/[\\\u0000-\u001f]/.test(trimmed)) throw new SourceError('Remove backslashes and control characters from the URL.');
   const template = trimmed.includes(QUERY_PLACEHOLDER)
     ? withHttpScheme(trimmed)
     : inferTemplateFromUrl(trimmed);
@@ -89,6 +90,10 @@ function validateSourceUrlTemplate(template: string): void {
   }
 
   try {
+    const authority = template.match(/^https?:\/\/([^/?#]+)/i)?.[1];
+    if (!authority || /[{}@\s]/.test(authority) || /[\\\u0000-\u001f]/.test(template)) {
+      throw new SourceError('Use an http or https URL with a fixed host and no login details.');
+    }
     const previewUrl = new URL(template.replaceAll(QUERY_PLACEHOLDER, PREVIEW_QUERY));
     if (previewUrl.protocol !== 'http:' && previewUrl.protocol !== 'https:') {
       throw new SourceError('search URL must start with http:// or https://');

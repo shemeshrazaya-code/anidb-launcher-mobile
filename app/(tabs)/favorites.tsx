@@ -6,12 +6,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { excludeAdult } from '@/src/services/adult-filter';
+import { useAppSettings } from '@/src/services/app-settings';
 import { loadFavoriteItems } from '@/src/services/favorites';
 import { AnimeDetail } from '@/src/types/anime';
 
 export default function FavoritesScreen() {
   const insets = useSafeAreaInsets();
   const [items, setItems] = useState<AnimeDetail[]>([]);
+  const { settings } = useAppSettings();
+  const visible = excludeAdult(items, settings.hentaiEnabled);
   const [loaded, setLoaded] = useState(false);
 
   useFocusEffect(
@@ -37,7 +41,7 @@ export default function FavoritesScreen() {
         <ThemedView style={styles.center}>
           <ThemedText style={styles.note}>Loading favorites…</ThemedText>
         </ThemedView>
-      ) : items.length === 0 ? (
+      ) : visible.length === 0 ? (
         <ThemedView style={styles.center}>
           <ThemedText type="subtitle">No favorites yet</ThemedText>
           <ThemedText style={styles.note}>
@@ -46,7 +50,7 @@ export default function FavoritesScreen() {
         </ThemedView>
       ) : (
         <FlatList
-          data={items}
+          data={visible}
           keyExtractor={(item) => String(item.aid)}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => <FavoriteRow item={item} />}

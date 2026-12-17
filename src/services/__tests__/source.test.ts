@@ -95,3 +95,9 @@ describe('source URL building', () => {
     );
   });
 });
+
+it.each(['https://u:p@host.org/?q={query}', 'https://{query}.org/', 'https://host.org/\\{query}'])(
+  'rejects ambiguous or credential-bearing templates %s', url => {
+    expect(() => normalizeSourceUrlTemplate(url)).toThrow(SourceError);
+  },
+);

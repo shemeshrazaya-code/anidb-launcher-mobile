@@ -1,5 +1,7 @@
 import { AnimeDetail } from '@/src/types/anime';
 
+import { getCategory, searchAnime } from '../anilist';
+
 jest.mock('../cache-storage', () => {
   const store = new Map<string, unknown>();
   return {
@@ -17,8 +19,6 @@ jest.mock('../cache-storage', () => {
     migrateAsyncStorageKeys: jest.fn(async () => ({ migrated: 0, removed: 0, failed: 0 })),
   };
 });
-
-import { getCategory, searchAnime } from '../anilist';
 
 const cacheStore = (jest.requireMock('../cache-storage') as { __store: Map<string, unknown> })
   .__store;

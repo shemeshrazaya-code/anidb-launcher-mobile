@@ -11,7 +11,8 @@ const ShieldedBrowser = NativeModules.ShieldedBrowser as ShieldedBrowserModule |
 
 export async function launch(source: Source, query: string): Promise<string> {
   const url = buildSourceUrl(source, query);
-  if (Platform.OS === 'android' && ShieldedBrowser?.openUrl) {
+  if (Platform.OS === 'android') {
+    if (!ShieldedBrowser?.openUrl) throw new Error('The shielded browser is unavailable.');
     await ShieldedBrowser.openUrl(url);
   } else {
     await Linking.openURL(url);

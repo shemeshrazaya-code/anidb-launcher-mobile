@@ -16,12 +16,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ImportSourcesSheet } from '@/components/import-sources-sheet';
-import { UpdateBanner } from '@/components/update-banner';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Brand, Colors } from '@/constants/theme';
 import { useThemeColor } from '@/hooks/use-theme-color';
-import { useAppUpdate } from '@/src/services/app-update';
+import { launch } from '@/src/services/launcher';
 import { useAppSettings } from '@/src/services/app-settings';
 import { BACKGROUND_PRESETS, useAppBackground } from '@/src/services/background';
 import { addSource, loadSources, removeSource, saveSources } from '@/src/services/sources';
@@ -40,7 +39,6 @@ export default function SettingsScreen() {
   const mutedColor = useThemeColor({}, 'muted');
   const { config: bgConfig, setVariant: setBgVariant, setCustomUri: setBgCustomUri, clearCustom: clearBgCustom } = useAppBackground();
   const { settings: appSettings, setHentaiEnabled } = useAppSettings();
-  const { check: checkForUpdate, checking: checkingUpdate } = useAppUpdate();
   const [sources, setSources] = useState<Source[]>([]);
   const [name, setName] = useState('');
   const [tmpl, setTmpl] = useState('');
@@ -134,23 +132,6 @@ export default function SettingsScreen() {
     }
   }, [name, tmpl, refresh]);
 
-  const onCheckUpdates = useCallback(async () => {
-    const result = await checkForUpdate({ force: true });
-    if (result.status === 'current') {
-      Alert.alert('Up to date', `Anime DB ${APP_VERSION} is the latest release.`);
-    } else if (result.status === 'update') {
-      Alert.alert('Update available', `Version ${result.offer.version} is ready to download.`, [
-        { text: 'Not now', style: 'cancel' },
-        {
-          text: 'Download',
-          onPress: () => {
-            Linking.openURL(result.offer.url).catch(() => {});
-          },
-        },
-      ]);
-    }
-  }, [checkForUpdate]);
-
   const onDelete = useCallback(
     (sourceName: string) => {
       Alert.alert(`Delete "${sourceName}"?`, undefined, [
@@ -173,7 +154,6 @@ export default function SettingsScreen() {
       <View style={styles.appHeader}>
         <ThemedText style={styles.appTitle}>Settings</ThemedText>
       </View>
-      <UpdateBanner />
       <ThemedView style={styles.section}>
         <ThemedText type="subtitle">Search sources</ThemedText>
         <ThemedText style={styles.help}>
@@ -195,7 +175,7 @@ export default function SettingsScreen() {
 
       <ThemedView style={styles.section}>
         {sources.length === 0 ? (
-          <ThemedText style={styles.empty}>No sources yet — add one below.</ThemedText>
+          <ThemedText style={styles.empty}>Search for a title on your site, then paste the results link below. The app replaces the title for each search.</ThemedText>
         ) : (
           sources.map((s) => (
             <ThemedView key={s.name} style={styles.sourceRow}>
@@ -254,6 +234,16 @@ export default function SettingsScreen() {
                 <ThemedText style={styles.previewUrl} numberOfLines={2}>
                   {templatePreview.previewUrl}
                 </ThemedText>
+                <Pressable accessibilityRole="button" style={{paddingVertical: 12}}
+                  onPress={async () => {
+                    try {
+                      await launch({name: 'Test', searchUrlTemplate: normalizeSourceUrlTemplate(tmpl)}, 'Attack on Titan');
+                    } catch (err) {
+                      Alert.alert('Could not test source', err instanceof Error ? err.message : String(err));
+                    }
+                  }}>
+                  <ThemedText style={styles.aboutLinkText}>Test in shielded browser →</ThemedText>
+                </Pressable>
               </>
             )}
           </View>
@@ -356,14 +346,9 @@ export default function SettingsScreen() {
           <ThemedText style={styles.aboutLabel}>Version</ThemedText>
           <ThemedText style={styles.aboutValue}>{APP_VERSION}</ThemedText>
         </ThemedView>
-        <Pressable
-          onPress={onCheckUpdates}
-          disabled={checkingUpdate}
-          style={({ pressed }) => [styles.aboutLink, pressed && styles.aboutLinkPressed]}>
-          <ThemedText style={styles.aboutLinkText}>
-            {checkingUpdate ? 'Checking for updates…' : 'Check for updates'}
-          </ThemedText>
-        </Pressable>
+        <ThemedText style={styles.help}>
+          Preview build · GeckoView 152 with uBlock Origin 1.70.0. Your sources and episode counts are stored separately from the regular app.
+        </ThemedText>
         <Pressable
           onPress={() => Linking.openURL(REPO_URL)}
           style={({ pressed }) => [styles.aboutLink, pressed && styles.aboutLinkPressed]}>

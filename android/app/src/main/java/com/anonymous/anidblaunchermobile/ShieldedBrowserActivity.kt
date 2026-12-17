@@ -11,6 +11,8 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.app.AlertDialog
+import android.widget.ProgressBar
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -25,6 +27,8 @@ class ShieldedBrowserActivity : Activity() {
   private var geckoSession: GeckoSession? = null
   private var canGoBack = false
   private var fullScreenActive = false
+  private var currentUrl: String? = null
+  private lateinit var progressBar: ProgressBar
   private var ublockInstalled = false
   private lateinit var root: LinearLayout
   private lateinit var toolbar: LinearLayout
@@ -35,7 +39,7 @@ class ShieldedBrowserActivity : Activity() {
     super.onCreate(savedInstanceState)
 
     val requestedUrl = intent.getStringExtra(EXTRA_URL)
-    if (requestedUrl.isNullOrBlank()) {
+    if (requestedUrl == null || !isWebUrl(requestedUrl)) {
       finish()
       return
     }
@@ -64,7 +68,9 @@ class ShieldedBrowserActivity : Activity() {
       )
     }
 
-    backButton = toolbarButton("<").apply {
+    backButton = toolbarButton("‹").apply {
+      contentDescription = "Go back"
+      textSize = 24f
       isEnabled = false
       alpha = 0.45f
       setOnClickListener {
@@ -74,12 +80,28 @@ class ShieldedBrowserActivity : Activity() {
       }
     }
 
-    val reloadButton = toolbarButton("Reload").apply {
-      setOnClickListener { geckoSession?.reload() }
+    val reloadButton = toolbarButton("↻").apply {
+      textSize = 21f
+      contentDescription = "Reload page"
+      setOnClickListener { if (ublockInstalled) geckoSession?.reload() }
     }
-    val externalButton = toolbarButton("Open").apply {
+    val externalButton = toolbarButton("•••").apply {
+      contentDescription = "Page options"
       setOnClickListener {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(requestedUrl)))
+        val url = currentUrl ?: return@setOnClickListener
+        AlertDialog.Builder(this@ShieldedBrowserActivity)
+          .setTitle(hostLabel(url))
+          .setMessage("uBlock Origin enabled\n\n$url")
+          .setPositiveButton("Open externally") { _, _ ->
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+              .onFailure { Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show() }
+          }
+          .setNeutralButton("Copy link") { _, _ ->
+            getSystemService(android.content.ClipboardManager::class.java)
+              ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
+          }
+          .setNegativeButton("Cancel", null)
+          .show()
       }
     }
     val closeButton = toolbarButton("Close").apply {
@@ -87,7 +109,7 @@ class ShieldedBrowserActivity : Activity() {
     }
 
     urlLabel = TextView(this).apply {
-      text = hostLabel(requestedUrl)
+      text = "Starting uBlock…"
       setTextColor(Color.rgb(230, 232, 235))
       textSize = 13f
       maxLines = 1
@@ -111,6 +133,11 @@ class ShieldedBrowserActivity : Activity() {
     }
 
     root.addView(toolbar)
+    progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+      isIndeterminate = true
+      progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(155, 125, 255))
+    }
+    root.addView(progressBar, ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
     root.addView(geckoView)
     setContentView(root)
 
@@ -129,6 +156,19 @@ class ShieldedBrowserActivity : Activity() {
     }
 
     val session = GeckoSession().also { geckoSession = it }
+    session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
+      override fun onPageStart(session: GeckoSession, url: String) {
+        progressBar.isIndeterminate = false
+        progressBar.progress = 0
+        progressBar.visibility = View.VISIBLE
+      }
+      override fun onProgressChange(session: GeckoSession, progress: Int) {
+        progressBar.progress = progress
+      }
+      override fun onPageStop(session: GeckoSession, success: Boolean) {
+        progressBar.visibility = View.GONE
+      }
+    })
     session.setContentDelegate(object : GeckoSession.ContentDelegate {
       override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
         if (fullScreen) enterFullScreen() else exitFullScreen()
@@ -147,15 +187,17 @@ class ShieldedBrowserActivity : Activity() {
         perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
         hasUserGesture: Boolean,
       ) {
-        urlLabel.text = decorateHost(url?.let { hostLabel(it) } ?: "Shielded browser")
+        currentUrl = url?.takeIf { isWebUrl(it) }
+        urlLabel.text = currentUrl?.let { decorateHost(hostLabel(it)) } ?: "Shielded browser"
       }
 
       override fun onLoadRequest(
         session: GeckoSession,
         request: GeckoSession.NavigationDelegate.LoadRequest,
       ): GeckoResult<AllowOrDeny>? {
+        if (!ublockInstalled || !isWebUrl(request.uri)) return GeckoResult.deny()
         if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-          session.loadUri(request.uri)
+          if (request.hasUserGesture) session.loadUri(request.uri)
           return GeckoResult.deny()
         }
         return null
@@ -226,23 +268,34 @@ class ShieldedBrowserActivity : Activity() {
     runtime.webExtensionController
       .ensureBuiltIn(UBLOCK_ASSET_URI, UBLOCK_EXTENSION_ID)
       .accept(
-        {
-          ublockInstalled = true
-          urlLabel.text = decorateHost(hostLabel(url))
-          session.loadUri(url)
+        { extension ->
+          if (isFinishing || isDestroyed || geckoSession !== session) return@accept
+          if (extension?.metaData?.enabled == true) {
+            ublockInstalled = true
+            currentUrl = url
+            urlLabel.text = decorateHost(hostLabel(url))
+            session.loadUri(url)
+          } else showStartupError(runtime, session, url)
         },
-        { error ->
-          ublockInstalled = false
-          urlLabel.text = decorateHost(hostLabel(url))
-          Toast.makeText(
-            this,
-            "uBlock could not start; opening anyway.",
-            Toast.LENGTH_SHORT,
-          ).show()
-          error?.printStackTrace()
-          session.loadUri(url)
-        },
+        { _ -> showStartupError(runtime, session, url) },
       )
+  }
+
+  private fun showStartupError(runtime: GeckoRuntime, session: GeckoSession, url: String) {
+    if (isFinishing || isDestroyed || geckoSession !== session) return
+    progressBar.visibility = View.GONE
+    urlLabel.text = "Protection unavailable"
+    AlertDialog.Builder(this)
+      .setTitle("uBlock Origin could not start")
+      .setMessage("The page hasn’t been opened. Retry to start the browser with protection.")
+      .setCancelable(false)
+      .setPositiveButton("Retry") { _, _ ->
+        progressBar.visibility = View.VISIBLE
+        urlLabel.text = "Starting uBlock…"
+        installUblockThenLoad(runtime, session, url)
+      }
+      .setNegativeButton("Close") { _, _ -> finish() }
+      .show()
   }
 
   private fun toolbarButton(label: String): TextView {
@@ -252,7 +305,8 @@ class ShieldedBrowserActivity : Activity() {
       textSize = 13f
       gravity = Gravity.CENTER
       setPadding(dp(10), dp(7), dp(10), dp(7))
-      minWidth = dp(38)
+      minWidth = dp(48)
+      minHeight = dp(48)
       background = buttonBackground()
       layoutParams = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -278,17 +332,24 @@ class ShieldedBrowserActivity : Activity() {
   }
 
   private fun decorateHost(host: String): String =
-    if (ublockInstalled) host else "⚠ $host"
+    if (ublockInstalled) "◆ $host" else host
 
   private fun dp(value: Int): Int {
     return (value * resources.displayMetrics.density).toInt()
   }
 
   private fun getOrCreateRuntime(): GeckoRuntime {
-    return runtime ?: GeckoRuntime.create(this).also { runtime = it }
+    return runtime ?: GeckoRuntime.create(applicationContext).also { runtime = it }
   }
 
   companion object {
+    fun isWebUrl(value: String): Boolean {
+      val uri = Uri.parse(value)
+      return uri.scheme?.lowercase() in setOf("http", "https") &&
+        !uri.host.isNullOrBlank() && uri.userInfo == null &&
+        !value.contains('\\') && value.none { it.isISOControl() }
+    }
+
     const val EXTRA_URL = "com.anonymous.anidblaunchermobile.EXTRA_URL"
     private const val UBLOCK_ASSET_URI = "resource://android/assets/ublock-origin/"
     private const val UBLOCK_EXTENSION_ID = "uBlock0@raymondhill.net"

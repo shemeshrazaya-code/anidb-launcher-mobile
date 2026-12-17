@@ -8,6 +8,7 @@ import { ThemedView } from '@/components/themed-view';
 import { Brand } from '@/constants/theme';
 import { getAnimeById, getCachedAnyCategory } from '@/src/services/anilist';
 import { loadFavorites, recordFavoriteSnapshot, toggleFavorite } from '@/src/services/favorites';
+import { forget, getWatched, remember } from '@/src/services/recent';
 import { launch } from '@/src/services/launcher';
 import { loadSources } from '@/src/services/sources';
 import { AnimeDetail } from '@/src/types/anime';
@@ -18,6 +19,17 @@ export default function AnimeDetailScreen() {
   const aid = Number(aidParam);
   const [anime, setAnime] = useState<AnimeDetail | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [watched, setWatched] = useState<number | null>(null);
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    let active = true;
+    setQuery('');
+    setWatched(null);
+    getWatched(aid).then(count => {
+      if (active) setWatched(count);
+    });
+    return () => { active = false; };
+  }, [aid]);
   const [sources, setSources] = useState<Source[]>([]);
   const [isFavorite, setIsFavorite] = useState(false);
 
@@ -82,13 +94,14 @@ export default function AnimeDetailScreen() {
     async (source: Source) => {
       if (!anime) return;
       try {
-        await launch(source, anime.title);
+        await launch(source, query || anime.title);
+        await remember(anime).then(() => setWatched(n => n ?? 0)).catch(() => {});
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         Alert.alert('Could not open URL', msg);
       }
     },
-    [anime],
+    [anime, query],
   );
 
   const onToggleFavorite = useCallback(async () => {
@@ -160,16 +173,22 @@ export default function AnimeDetailScreen() {
         </ThemedView>
       )}
 
-      {anime.description ? (
-        <ThemedText style={styles.description}>{anime.description}</ThemedText>
-      ) : null}
-
       <ThemedView style={styles.searchSection}>
-        <ThemedText type="subtitle">Search on…</ThemedText>
+        <ThemedText type="subtitle">Search your sources</ThemedText>
+        {sources.length > 0 && !!anime.altTitles?.length && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 8}}>
+            {[anime.title, ...anime.altTitles.slice(0, 6)].map(t => (
+              <Pressable accessibilityRole="button" key={t} onPress={() => setQuery(t)}
+                style={[styles.chip, (query || anime.title) === t && styles.favBtnActive]}>
+                <ThemedText style={{fontSize: 13}}>{t}</ThemedText>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
         {sources.length === 0 ? (
           <Pressable onPress={() => router.push('/settings')} style={styles.emptyHint}>
             <ThemedText style={styles.emptyHintText}>
-              No sources configured. Tap to set one up in Settings →
+              Add a source in Settings →
             </ThemedText>
           </Pressable>
         ) : (
@@ -180,12 +199,42 @@ export default function AnimeDetailScreen() {
               style={({ pressed }) => [styles.sourceBtn, pressed && styles.sourceBtnPressed]}>
               <ThemedText type="defaultSemiBold">{s.name}</ThemedText>
               <ThemedText style={styles.sourceUrl} numberOfLines={1}>
-                {s.searchUrlTemplate}
+                {new URL(s.searchUrlTemplate).hostname}
               </ThemedText>
             </Pressable>
           ))
         )}
       </ThemedView>
+      <View style={styles.tracker}>
+        <ThemedText type="defaultSemiBold">Episodes watched</ThemedText>
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
+          {[-1, 1].map(delta => {
+            const n = (watched ?? 0) + delta;
+            const disabled = n < 0 || n > (anime.episodeCount || 9999);
+            return (
+              <View key={delta} style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
+                {delta > 0 && <ThemedText>{watched ?? 0}{anime.episodeCount ? ' / ' + anime.episodeCount : ''}</ThemedText>}
+                <Pressable accessibilityRole="button" accessibilityLabel={delta > 0 ? 'Mark episode watched' : 'Undo episode'}
+                  disabled={disabled} style={[styles.step, {opacity: disabled ? 0.35 : 1}]}
+                  onPress={() => {
+                    setWatched(n);
+                    remember(anime, n).catch(() => Alert.alert('Could not save progress'));
+                  }}>
+                  <ThemedText style={{fontSize: 22}}>{delta > 0 ? '+' : '−'}</ThemedText>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+        {watched !== null && <Pressable hitSlop={6} onPress={() => Alert.alert('Remove from recently opened?', 'This clears your episode count for this title.', [
+          {text: 'Cancel'}, {text: 'Remove', style: 'destructive', onPress: () => forget(aid).then(() => setWatched(null)).catch(() => Alert.alert('Could not remove title'))},
+        ])}><ThemedText style={styles.meta}>Clear progress and remove from recent</ThemedText></Pressable>}
+      </View>
+      {anime.description ? (
+        <ThemedText style={styles.description}>{anime.description}</ThemedText>
+      ) : null}
+
+
 
       {anime.altTitles && anime.altTitles.length > 0 && (
         <ThemedView style={styles.altSection}>
@@ -202,6 +251,9 @@ export default function AnimeDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  tracker: { padding: 16, borderRadius: 16, gap: 12, backgroundColor: '#19182a' },
+  step: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#473477', alignItems: 'center', justifyContent: 'center' },
+  chip: { paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#282637', borderRadius: 24 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   scroll: { padding: 16, gap: 16, paddingBottom: 48 },
   header: { flexDirection: 'row', gap: 16, alignItems: 'flex-start' },
