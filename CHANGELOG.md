@@ -1,5 +1,9 @@
 # Changelog
 
+## Multi-catalog preview
+- Switch between Anime, Movies, TV Shows and opt-in Hentai on Home, Browse and Favorites.
+- Search Cinemeta, browse comedy and animation, track watched movies and assign sources to Anime, Movies & TV, or all catalogs. Existing sources stay on Anime.
+
 ## v0.7.0 Preview
 - Explore, New, Upcoming and Mix views combine provider results, reduce repeated titles, and shuffle picks outside favorites and recent history.
 - Fixed custom search URL parsing on Android, including blank query fields, literal templates, and editing saved sources.

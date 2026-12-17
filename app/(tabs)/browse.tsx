@@ -1,3 +1,4 @@
+import { ScreenLibrary } from '@/components/screen-library';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
@@ -11,7 +12,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CatalogSwitch, useCatalog } from '@/components/catalog-switch';
+import { belongs } from '@/src/services/screen-catalog';
 
 import { BrandWordmark } from '@/components/brand-wordmark';
 import { CategorySheet } from '@/components/category-sheet';
@@ -31,10 +33,11 @@ import {
   getCategoryDef,
   searchAnime,
 } from '@/src/services/anilist';
-import { excludeAdult } from '@/src/services/adult-filter';
-import { useAppSettings } from '@/src/services/app-settings';
+
+
 import { formatUpdatedAgo } from '@/src/services/freshness';
 import { loadFavorites } from '@/src/services/favorites';
+import { supports } from '@/src/types/source';
 import { loadSources } from '@/src/services/sources';
 import { AnimeDetail } from '@/src/types/anime';
 
@@ -46,7 +49,17 @@ function firstParam(value: string | string[] | undefined): string | undefined {
 }
 
 export default function BrowseScreen() {
-  const insets = useSafeAreaInsets();
+  const {catalog} = useCatalog();
+  return <View style={{flex: 1}}>
+    <CatalogSwitch />
+    {catalog === 'movie' || catalog === 'series'
+      ? <ScreenLibrary key={catalog} kind={catalog} browse />
+      : <AnimeBrowse key={catalog} />}
+  </View>;
+}
+
+function AnimeBrowse() {
+  const {catalog} = useCatalog();
   const params = useLocalSearchParams<{ category?: string; nonce?: string }>();
   const categoryParam = firstParam(params.category);
   const nonce = firstParam(params.nonce);
@@ -54,8 +67,9 @@ export default function BrowseScreen() {
   const borderColor = useThemeColor({}, 'border');
   const textColor = useThemeColor({}, 'text');
   const mutedColor = useThemeColor({}, 'muted');
-  const { settings: appSettings } = useAppSettings();
+  const adult = catalog === 'adult';
   const [category, setCategory] = useState<CategoryId>(() => {
+    if (adult) return 'hentai';
     const def = categoryParam ? getCategoryDef(categoryParam) : undefined;
     if (!def || def.adult) return DEFAULT_CATEGORY;
     return def.id;
@@ -67,10 +81,10 @@ export default function BrowseScreen() {
 
   // Safety: if the user disables 18+ while an adult category is open, reset.
   useEffect(() => {
-    if (!appSettings.hentaiEnabled && currentCategoryIsAdult) {
+    if (!adult && currentCategoryIsAdult) {
       setCategory(DEFAULT_CATEGORY);
     }
-  }, [appSettings.hentaiEnabled, currentCategoryIsAdult]);
+  }, [adult, currentCategoryIsAdult]);
 
   // "See all" on Home opens this tab with a category. Apply each navigation
   // once so a later picker change is not overwritten when settings reload.
@@ -80,10 +94,10 @@ export default function BrowseScreen() {
     if (appliedCategoryToken.current === token) return;
     const def = getCategoryDef(categoryParam);
     if (!def) return;
-    if (def.adult && !appSettings.hentaiEnabled) return;
+    if (!!def.adult !== adult) return;
     appliedCategoryToken.current = token;
     setCategory(def.id);
-  }, [categoryParam, nonce, appSettings.hentaiEnabled]);
+  }, [categoryParam, nonce, adult]);
   const [items, setItems] = useState<AnimeDetail[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -109,7 +123,7 @@ export default function BrowseScreen() {
       Promise.all([loadSources(), loadFavorites()])
         .then(([sources, favorites]) => {
           if (!active) return;
-          setHasSources(sources.length > 0);
+          setHasSources(sources.some(s => supports(s, false)));
           setFavoriteIds(favorites);
         })
         .catch(() => {
@@ -183,7 +197,7 @@ export default function BrowseScreen() {
     setSearchError(null);
     const timer = setTimeout(async () => {
       try {
-        const results = await searchAnime(q, { includeAdult: appSettings.hentaiEnabled });
+        const results = await searchAnime(q, { includeAdult: adult });
         if (seq === searchSeq.current) {
           setSearchResults(results);
           setSearchError(null);
@@ -198,7 +212,7 @@ export default function BrowseScreen() {
       }
     }, 400);
     return () => clearTimeout(timer);
-  }, [deferredFilter, appSettings.hentaiEnabled, searchAttempt]);
+  }, [deferredFilter, adult, searchAttempt]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -269,7 +283,7 @@ export default function BrowseScreen() {
       });
     }
     if (starredOnly) filtered = filtered.filter((a) => favoriteIds.has(a.aid));
-    return excludeAdult(filtered, appSettings.hentaiEnabled);
+    return filtered.filter(item => belongs(item, catalog));
   }, [
     items,
     searchResults,
@@ -278,7 +292,7 @@ export default function BrowseScreen() {
     localSearchResults,
     starredOnly,
     favoriteIds,
-    appSettings.hentaiEnabled,
+    catalog,
   ]);
 
   const statusFilterText = statusFilterLabel(activeGenres, starredOnly);
@@ -295,11 +309,11 @@ export default function BrowseScreen() {
   }
 
   return (
-    <ThemedView style={[styles.container, { paddingTop: insets.top }]}>
+    <ThemedView style={[styles.container, { paddingTop: 0 }]}>
       <View style={styles.appHeader}>
         <BrandWordmark style={styles.wordmark} />
       </View>
-      <View style={styles.categoryButtonRow}>
+      {!adult && <View style={styles.categoryButtonRow}>
         <Pressable
           onPress={() => setCategorySheetOpen(true)}
           style={({ pressed }) => [
@@ -315,13 +329,13 @@ export default function BrowseScreen() {
           </View>
           <ThemedText style={styles.categoryButtonChevron}>▾</ThemedText>
         </Pressable>
-      </View>
+      </View>}
       <CategorySheet
         visible={categorySheetOpen}
         selectedId={category}
         onSelect={setCategory}
         onClose={() => setCategorySheetOpen(false)}
-        showAdult={appSettings.hentaiEnabled}
+        showAdult={false}
       />
       <ThemedView style={styles.searchBar}>
         <TextInput

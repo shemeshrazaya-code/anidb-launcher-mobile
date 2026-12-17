@@ -1,6 +1,7 @@
 export interface AnimeDetail {
   aid: number;
-  catalogProvider?: 'AniList' | 'Kitsu' | 'MyAnimeList';
+  catalogProvider?: 'AniList' | 'Kitsu' | 'MyAnimeList' | 'Cinemeta';
+  screenKind?: 'movie' | 'series';
   catalogId?: number;
   malId?: number | null;
   title: string;

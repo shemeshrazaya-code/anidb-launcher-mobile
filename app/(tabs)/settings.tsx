@@ -25,7 +25,8 @@ import { useAppSettings } from '@/src/services/app-settings';
 import { BACKGROUND_PRESETS, useAppBackground } from '@/src/services/background';
 import { addSource, loadSources, removeSource, saveSources, updateSource } from '@/src/services/sources';
 import { mergeSources, serializeSources } from '@/src/services/sources-share';
-import { normalizeSourceUrlTemplate, previewSourceUrl, Source } from '@/src/types/source';
+import { useCatalog } from '@/components/catalog-switch';
+import { Scope, sourceScopes, normalizeSourceUrlTemplate, previewSourceUrl, Source } from '@/src/types/source';
 
 const REPO_URL = 'https://github.com/shemeshrazaya-code/anidb-launcher-mobile';
 const SPONSOR_URL = 'https://github.com/sponsors/shemeshrazaya-code';
@@ -39,6 +40,10 @@ export default function SettingsScreen() {
   const mutedColor = useThemeColor({}, 'muted');
   const { config: bgConfig, setVariant: setBgVariant, setCustomUri: setBgCustomUri, clearCustom: clearBgCustom } = useAppBackground();
   const { settings: appSettings, setHentaiEnabled } = useAppSettings();
+  const {catalog} = useCatalog();
+  const defaultScope = catalog === 'series' || catalog === 'movie' ? 'screen' : 'anime';
+  const [choice, setChoice] = useState<Scope | null>(null);
+  const scope = choice ?? defaultScope;
   const [sources, setSources] = useState<Source[]>([]);
   const [name, setName] = useState('');
   const [tmpl, setTmpl] = useState('');
@@ -122,10 +127,10 @@ export default function SettingsScreen() {
   const onAdd = useCallback(async () => {
     try {
       const template = normalizeSourceUrlTemplate(tmpl);
-      const candidate: Source = { name: name.trim(), searchUrlTemplate: template };
+      const candidate: Source = { name: name.trim(), searchUrlTemplate: template, scope };
       if (editing !== null) await updateSource(editing, candidate);
       else await addSource(candidate);
-      setEditing(null);
+      setEditing(null); setChoice(null);
       setName('');
       setTmpl('');
       await refresh();
@@ -133,7 +138,7 @@ export default function SettingsScreen() {
       const msg = e instanceof Error ? e.message : String(e);
       Alert.alert('Invalid source', msg);
     }
-  }, [name, tmpl, editing, refresh]);
+  }, [name, tmpl, editing, refresh, scope]);
 
   const onDelete = useCallback(
     (sourceName: string) => {
@@ -185,10 +190,10 @@ export default function SettingsScreen() {
               <ThemedView style={styles.sourceText}>
                 <ThemedText type="defaultSemiBold">{s.name}</ThemedText>
                 <ThemedText style={styles.url} selectable>
-                  {s.searchUrlTemplate}
+                  {sourceScopes[s.scope ?? 'anime']} · {s.searchUrlTemplate}
                 </ThemedText>
               </ThemedView>
-              <Pressable onPress={() => { setEditing(s.name); setName(s.name); setTmpl(s.searchUrlTemplate); }} style={styles.editBtn}>
+              <Pressable onPress={() => { setChoice(s.scope ?? "anime"); setEditing(s.name); setName(s.name); setTmpl(s.searchUrlTemplate); }} style={styles.editBtn}>
                 <ThemedText style={styles.aboutLinkText}>Edit</ThemedText>
               </Pressable>
               <Pressable onPress={() => onDelete(s.name)} style={styles.deleteBtn}>
@@ -201,8 +206,17 @@ export default function SettingsScreen() {
 
       <ThemedView style={styles.section}>
         <ThemedText type="defaultSemiBold">{editing === null ? "Add a source" : "Edit source"}</ThemedText>
+        <View style={{flexDirection:'row', flexWrap:'wrap', gap:6}}>
+          {(Object.keys(sourceScopes) as Scope[]).map(k => (
+            <Pressable key={k} accessibilityRole="radio" accessibilityState={{checked: scope === k}}
+              onPress={() => setChoice(k)} style={{paddingHorizontal:12, minHeight:44, justifyContent:'center',
+                borderRadius:14, backgroundColor: k === scope ? Brand.primaryDark : '#262237'}}>
+              <ThemedText style={{fontSize:13}}>{sourceScopes[k]}</ThemedText>
+            </Pressable>
+          ))}
+        </View>
         <TextInput
-          accessibilityLabel="Source name" placeholder="Source name"
+          accessibilityLabel="Source name"  placeholder="Source name"
           placeholderTextColor={mutedColor}
           value={name}
           onChangeText={setName}
@@ -257,7 +271,7 @@ export default function SettingsScreen() {
         <Pressable onPress={onAdd} style={({ pressed }) => [styles.addBtn, pressed && styles.addBtnPressed]}>
           <ThemedText type="defaultSemiBold" lightColor="#fff" darkColor="#fff">{editing === null ? "Add source" : "Save changes"}</ThemedText>
         </Pressable>
-        {editing !== null && <Pressable onPress={() => { setEditing(null); setName(""); setTmpl(""); }}><ThemedText style={styles.aboutLinkText}>Cancel edit</ThemedText></Pressable>}
+        {editing !== null && <Pressable onPress={() => { setEditing(null); setChoice(null); setName(""); setTmpl(""); }}><ThemedText style={styles.aboutLinkText}>Cancel edit</ThemedText></Pressable>}
       </ThemedView>
 
       <ThemedView style={styles.section}>

@@ -12,7 +12,14 @@ const SEARCH_PARAM_NAMES = new Set([
   'name',
 ]);
 
+export const sourceScopes = { anime: 'Anime', screen: 'Movies & TV', all: 'All catalogs' };
+export type Scope = keyof typeof sourceScopes;
+export function supports(source: Source, screen: boolean) {
+  return source.scope === 'all' || (source.scope ?? 'anime') === (screen ? 'screen' : 'anime');
+}
+
 export interface Source {
+  scope?: Scope;
   name: string;
   searchUrlTemplate: string;
 }
@@ -103,6 +110,9 @@ function validateSourceUrlTemplate(template: string): void {
 }
 
 export function validateSource(source: Source): void {
+  if (source.scope !== undefined && !Object.prototype.hasOwnProperty.call(sourceScopes, source.scope)) {
+    throw new SourceError('Invalid catalog selection');
+  }
   if (!source.name.trim()) {
     throw new SourceError('source name must be non-empty');
   }

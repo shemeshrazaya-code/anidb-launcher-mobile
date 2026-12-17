@@ -100,6 +100,7 @@ export async function providerRow(id: string): Promise<AnimeDetail[]> {
     : (b.startDate ?? '').localeCompare(a.startDate ?? ''));
 }
 export async function getExternalDetail(aid: number): Promise<AnimeDetail | null> {
+  if (aid <= -2 * RANGE) return null;
   if (aid <= -RANGE) {
     const data = await get('MyAnimeList', '/anime/' + (-aid - RANGE));
     return data.data ? fromJikan(data.data) : null;

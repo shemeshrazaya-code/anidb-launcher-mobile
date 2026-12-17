@@ -2,7 +2,8 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CatalogSwitch, useCatalog } from '@/components/catalog-switch';
+import { belongs } from '@/src/services/screen-catalog';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -12,10 +13,10 @@ import { loadFavoriteItems } from '@/src/services/favorites';
 import { AnimeDetail } from '@/src/types/anime';
 
 export default function FavoritesScreen() {
-  const insets = useSafeAreaInsets();
+  const {catalog} = useCatalog();
   const [items, setItems] = useState<AnimeDetail[]>([]);
   const { settings } = useAppSettings();
-  const visible = excludeAdult(items, settings.hentaiEnabled);
+  const visible = excludeAdult(items, settings.hentaiEnabled).filter(item => belongs(item, catalog));
   const [loaded, setLoaded] = useState(false);
 
   useFocusEffect(
@@ -33,7 +34,8 @@ export default function FavoritesScreen() {
   );
 
   return (
-    <ThemedView style={[styles.screen, { paddingTop: insets.top }]}>
+    <ThemedView style={[styles.screen, { paddingTop: 0 }]}>
+      <CatalogSwitch />
       <View style={styles.appHeader}>
         <ThemedText style={styles.appTitle}>Favorites</ThemedText>
       </View>
@@ -45,7 +47,7 @@ export default function FavoritesScreen() {
         <ThemedView style={styles.center}>
           <ThemedText type="subtitle">No favorites yet</ThemedText>
           <ThemedText style={styles.note}>
-            Open an anime from Browse and tap “Add to favorites”.
+            Open a title and tap ☆ Favorite.
           </ThemedText>
         </ThemedView>
       ) : (

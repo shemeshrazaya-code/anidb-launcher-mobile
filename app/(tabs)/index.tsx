@@ -1,3 +1,4 @@
+import { ScreenLibrary } from '@/components/screen-library';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { getRecent, Recent, remember } from '@/src/services/recent';
@@ -14,7 +15,8 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CatalogSwitch, useCatalog } from '@/components/catalog-switch';
+import { belongs } from '@/src/services/screen-catalog';
 
 import { discover, views, type ViewName } from '@/src/services/discovery';
 import { loadFavoriteItems } from '@/src/services/favorites';
@@ -36,17 +38,28 @@ import {
 } from '@/src/services/freshness';
 import { loadHomeFeed, readHomeCache } from '@/src/services/home-feed';
 import { launch } from '@/src/services/launcher';
+import { supports } from '@/src/types/source';
 import { loadSources } from '@/src/services/sources';
 import { AnimeDetail } from '@/src/types/anime';
 
 type DiscoverMode = 'discover' | 'adult';
 
 export default function HomeScreen() {
-  const insets = useSafeAreaInsets();
+  const {catalog} = useCatalog();
+  return <View style={{flex: 1}}>
+    <CatalogSwitch />
+    {catalog === 'movie' || catalog === 'series'
+      ? <ScreenLibrary key={catalog} kind={catalog}  />
+      : <AnimeHome key={catalog} />}
+  </View>;
+}
+
+function AnimeHome() {
+  const {catalog} = useCatalog();
   const { width } = useWindowDimensions();
   const { settings } = useAppSettings();
-  const showAdult = settings.hentaiEnabled;
-  const [mode, setMode] = useState<DiscoverMode>('discover');
+  const showAdult = settings.hentaiEnabled && catalog === 'adult';
+  const mode: DiscoverMode = catalog === 'adult' ? 'adult' : 'discover';
   const [feed, setFeed] = useState<HomeCache<AnimeDetail> | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -64,21 +77,17 @@ export default function HomeScreen() {
     const refresh = () => {
       loadFavoriteItems().then(items => { if (active) setFavorites(items); }).catch(() => {});
       getRecent().then(rows => { if (active) setRecent(rows); });
-      loadSources().then(rows => { if (active) setNeedsSource(!rows.length); });
+      loadSources().then(rows => { if (active) setNeedsSource(!rows.some(s => supports(s, false))); });
     };
     refresh();
     const sub = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
     return () => { active = false; sub.remove(); };
   }, []));
-  const shelf = recent.filter(({item}) => mode === 'adult' ? showAdult && item.isAdult : !item.isAdult);
+  const shelf = recent.filter(({item}) => belongs(item, catalog));
   const heroRef = useRef<ScrollView>(null);
   const seq = useRef(0);
   const signalRef = useRef<{ cancelled: boolean } | null>(null);
   const busy = useRef(false);
-
-  useEffect(() => {
-    if (!showAdult && mode === 'adult') setMode('discover');
-  }, [showAdult, mode]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -149,7 +158,7 @@ export default function HomeScreen() {
       }));
       return {hero, shelves, poolSize: 0};
     }
-    return discover(feed, view, recent.map(r => r.item), favorites, now, seed, previous);
+    return discover(feed, view, recent.map(r => r.item).filter(a => belongs(a,'anime')), favorites.filter(a => belongs(a,'anime')), now, seed, previous);
   }, [mode, feed, view, recent, favorites, now, seed, previous]);
   const {hero: heroItems, shelves} = selection;
   const showRecent = mode === 'adult' || view === 'Explore';
@@ -169,14 +178,8 @@ export default function HomeScreen() {
     heroRef.current?.scrollTo({ x: 0, animated: false });
   };
 
-  const switchMode = (next: DiscoverMode) => {
-    setMode(next);
-    setHeroIndex(0);
-    heroRef.current?.scrollTo({ x: 0, animated: false });
-  };
-
   return (
-    <ThemedView style={[styles.container, { paddingTop: insets.top }]}>
+    <ThemedView style={[styles.container, { paddingTop: 0 }]}>
       <ScrollView
         contentContainerStyle={styles.scroll}
         refreshControl={
@@ -201,22 +204,6 @@ export default function HomeScreen() {
                   : ''}
           </ThemedText>
         </View>
-
-        {showAdult ? (
-          <View style={styles.segment}>
-            <SegmentButton
-              label="Discover"
-              selected={mode === 'discover'}
-              onPress={() => switchMode('discover')}
-            />
-            <SegmentButton
-              label="18+"
-              adult
-              selected={mode === 'adult'}
-              onPress={() => switchMode('adult')}
-            />
-          </View>
-        ) : null}
 
         {mode === 'discover' && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.views}>
@@ -354,7 +341,7 @@ function openDetails(item: AnimeDetail) {
 
 async function searchTitle(item: AnimeDetail) {
   try {
-    const sources = await loadSources();
+    const sources = (await loadSources()).filter(s => supports(s, false));
     if (sources.length === 0) {
       Alert.alert(
         'Add a source',
@@ -373,37 +360,6 @@ async function searchTitle(item: AnimeDetail) {
     const msg = e instanceof Error ? e.message : String(e);
     Alert.alert('Could not open URL', msg);
   }
-}
-
-function SegmentButton({
-  label,
-  selected,
-  adult,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  adult?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[
-        styles.segmentBtn,
-        selected && (adult ? styles.segmentBtnAdult : styles.segmentBtnOn),
-      ]}>
-      <ThemedText
-        style={[
-          styles.segmentLabel,
-          selected && (adult ? styles.segmentLabelAdult : styles.segmentLabelOn),
-        ]}>
-        {label}
-      </ThemedText>
-    </Pressable>
-  );
 }
 
 function HeroSlide({
@@ -677,30 +633,6 @@ const styles = StyleSheet.create({
   },
   wordmark: { width: 168, height: 40 },
   updated: { fontSize: 12, opacity: 0.55, marginBottom: 6, flexShrink: 1, textAlign: 'right' },
-  segment: {
-    flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 8,
-    marginBottom: 4,
-    padding: 4,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    gap: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    minHeight: 36,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentBtnOn: { backgroundColor: 'rgba(103,232,249,0.16)' },
-  segmentBtnAdult: { backgroundColor: 'rgba(251,113,133,0.18)' },
-  segmentLabel: { fontSize: 13, fontWeight: '700', opacity: 0.6 },
-  segmentLabelOn: { color: '#67e8f9', opacity: 1 },
-  segmentLabelAdult: { color: '#fda4af', opacity: 1 },
   partialError: {
     marginHorizontal: 16,
     marginTop: 8,

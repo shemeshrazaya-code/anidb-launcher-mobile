@@ -14,3 +14,6 @@ This repository's app code remains under its existing license. The bundled uBloc
 
 ## Catalog metadata
 AniList provides the primary catalog and broadcast schedule. Kitsu provides supplemental recent and upcoming titles. MyAnimeList seasonal data comes through the unofficial Jikan API when available. These catalog providers do not supply playback URLs or video. Metadata and cover imagery remain attributable to their respective providers.
+
+## Cinemeta
+Movie and TV metadata and artwork links come from [Cinemeta](https://v3-cinemeta.strem.io/manifest.json). Searches are sent to Cinemeta. Playback uses user-configured sources.

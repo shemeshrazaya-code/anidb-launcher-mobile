@@ -1,3 +1,4 @@
+import { CatalogProvider } from '@/components/catalog-switch';
 import { Tabs } from 'expo-router';
 import React from 'react';
 
@@ -7,7 +8,7 @@ import { Colors } from '@/constants/theme';
 
 export default function TabLayout() {
   return (
-    <Tabs
+    <CatalogProvider><Tabs
       screenOptions={{
         tabBarActiveTintColor: Colors.dark.tint,
         tabBarInactiveTintColor: Colors.dark.muted,
@@ -44,6 +45,6 @@ export default function TabLayout() {
           tabBarIcon: ({ color }) => <IconSymbol size={28} name="gearshape.fill" color={color} />,
         }}
       />
-    </Tabs>
+    </Tabs></CatalogProvider>
   );
 }

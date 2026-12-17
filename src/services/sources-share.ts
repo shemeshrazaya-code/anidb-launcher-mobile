@@ -55,7 +55,9 @@ export function parseSources(input: string): Source[] {
     if (!item || typeof item !== 'object') {
       throw new SourcesParseError(`Source #${i + 1} is not an object.`);
     }
+    const scope = (item as Record<string, unknown>).scope;
     const candidate: Source = {
+      ...(scope === undefined ? {} : { scope: scope as Source['scope'] }),
       name: String((item as Record<string, unknown>).name ?? '').trim(),
       searchUrlTemplate: String((item as Record<string, unknown>).searchUrlTemplate ?? '').trim(),
     };

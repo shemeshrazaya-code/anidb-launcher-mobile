@@ -12,7 +12,7 @@ import { forget, getWatched, remember } from '@/src/services/recent';
 import { launch } from '@/src/services/launcher';
 import { loadSources } from '@/src/services/sources';
 import { AnimeDetail } from '@/src/types/anime';
-import { Source } from '@/src/types/source';
+import { Source, supports } from '@/src/types/source';
 
 export default function AnimeDetailScreen() {
   const { aid: aidParam, item: itemParam } = useLocalSearchParams<{ aid: string; item?: string }>();
@@ -69,6 +69,7 @@ export default function AnimeDetailScreen() {
           // fall through to cache/network
         }
       }
+      if (!found && aid <= -2000000000) { setLoadFailed(true); return; }
       if (!found) found = await getCachedAnyCategory(aid);
       if (!found) {
         try {
@@ -128,6 +129,7 @@ export default function AnimeDetailScreen() {
     );
   }
 
+  const options = sources.filter(s => supports(s, !!anime.screenKind));
   return (
     <ScrollView contentContainerStyle={styles.scroll}>
       <ThemedView style={styles.header}>
@@ -174,8 +176,8 @@ export default function AnimeDetailScreen() {
       )}
 
       <ThemedView style={styles.searchSection}>
-        <ThemedText type="subtitle">Search your sources</ThemedText>
-        {sources.length > 0 && !!anime.altTitles?.length && (
+        <ThemedText type="subtitle">Watch options</ThemedText>
+        {options.length > 0 && !!anime.altTitles?.length && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 8}}>
             {Array.from(new Set([anime.title, ...anime.altTitles.slice(0, 6)])).map(t => (
               <Pressable accessibilityRole="button" key={t} onPress={() => setQuery(t)}
@@ -185,21 +187,21 @@ export default function AnimeDetailScreen() {
             ))}
           </ScrollView>
         )}
-        {sources.length === 0 ? (
+        {options.length === 0 ? (
           <Pressable onPress={() => router.push('/settings')} style={styles.emptyHint}>
             <ThemedText style={styles.emptyHintText}>
               Add a source in Settings →
             </ThemedText>
           </Pressable>
         ) : (
-          sources.map((s) => (
+          options.map((s) => (
             <Pressable
               accessibilityRole="button" accessibilityLabel={`Search ${s.name} for ${query || anime.title}`}
               key={s.name}
               onPress={() => onLaunch(s)}
               style={({ pressed }) => [styles.sourceBtn, pressed && styles.sourceBtnPressed]}>
               <View style={{flex: 1}}>
-              <ThemedText type="defaultSemiBold">{s.name}</ThemedText>
+              <ThemedText type="defaultSemiBold">Search {s.name}</ThemedText>
               <ThemedText style={styles.sourceUrl} numberOfLines={1}>
                 {new URL(s.searchUrlTemplate).hostname}
               </ThemedText>
@@ -210,6 +212,16 @@ export default function AnimeDetailScreen() {
         )}
       </ThemedView>
       <View style={styles.tracker}>
+        {anime.screenKind === 'movie' ? (
+          <Pressable accessibilityRole="checkbox" accessibilityState={{checked: watched === 1}}
+            style={{minHeight:48, justifyContent:'center'}} onPress={async () => {
+              const next = watched === 1 ? 0 : 1;
+              try { await remember(anime, next); setWatched(next); }
+              catch { Alert.alert('Could not save progress'); }
+            }}>
+            <ThemedText type="defaultSemiBold">{watched === 1 ? '✓ Watched' : 'Mark as watched'}</ThemedText>
+          </Pressable>
+        ) : <>
         <ThemedText type="defaultSemiBold">Episodes watched</ThemedText>
         {!!anime.episodeCount && <View style={{height: 5, backgroundColor: '#38354a', borderRadius: 3}}>
           <View style={{height: 5, borderRadius: 3, backgroundColor: Brand.primaryLight,
@@ -234,6 +246,7 @@ export default function AnimeDetailScreen() {
             );
           })}
         </View>
+        </>}
         {watched !== null && <Pressable hitSlop={6} onPress={() => Alert.alert('Remove from recently opened?', 'This clears your episode count for this title.', [
           {text: 'Cancel'}, {text: 'Remove', style: 'destructive', onPress: () => forget(aid).then(() => setWatched(null)).catch(() => Alert.alert('Could not remove title'))},
         ])}><ThemedText style={styles.meta}>Clear progress and remove from recent</ThemedText></Pressable>}
